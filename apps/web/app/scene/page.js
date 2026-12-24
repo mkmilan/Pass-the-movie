@@ -8,13 +8,9 @@ import CameraCapture from './camera';
 import FinalReveal from './final-reveal';
 import { browserApiBase as apiBase, isPilot, betaBrowser, fetchPrivateMedia, sendDirectClip } from './api';
 
-const initialConsent={adult:false,permissions:false,combineAndDownload:false,externalSharing:false};
-const consentLabels={
-  adult:'I am 18 or older.',
-  permissions:'I have permission from everyone identifiable in this clip and rights to its content.',
-  combineAndDownload:'I agree to combine my clip into the movie and make it downloadable by the other contributors.',
-  externalSharing:'I understand other contributors can share the finished movie outside this app.'
-};
+function sceneConsent(agreed){
+  return {adult:agreed,permissions:agreed,combineAndDownload:agreed,externalSharing:agreed};
+}
 const scoped=(path,slot)=>path+'?slot='+slot;
 async function request(path,options={}){
   const res=await fetch(apiBase()+path,{credentials:'include',cache:'no-store',...options});
@@ -69,7 +65,7 @@ function Processing({scene,offline}){
 }
 const serverFailure=scene=>['MEDIA_TIMEOUT','MEDIA_PROCESSING_RETRY'].includes(scene.errorCode);
 export default function ScenePage(){
-  const [movie,setMovie]=useState(null),[personal,setPersonal]=useState(''),[invite,setInvite]=useState(null),[join,setJoin]=useState(null),[consent,setConsent]=useState(initialConsent),[blob,setBlob]=useState(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[progress,setProgress]=useState(null),[local,setLocal]=useState(false),[reference,setReference]=useState(null),[invalid,setInvalid]=useState(false),[removalRequested,setRemovalRequested]=useState(false),[beta,setBeta]=useState(false),[startKey,setStartKey]=useState('');
+  const [movie,setMovie]=useState(null),[personal,setPersonal]=useState(''),[invite,setInvite]=useState(null),[join,setJoin]=useState(null),[consent,setConsent]=useState(()=>sceneConsent(false)),[blob,setBlob]=useState(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[progress,setProgress]=useState(null),[local,setLocal]=useState(false),[reference,setReference]=useState(null),[invalid,setInvalid]=useState(false),[removalRequested,setRemovalRequested]=useState(false),[beta,setBeta]=useState(false),[startKey,setStartKey]=useState('');
   const [pollOffline,setPollOffline]=useState(false);
   const [pilot,setPilot]=useState(false);
   const [fullFrame,setFullFrame]=useState(false);
@@ -80,7 +76,7 @@ export default function ScenePage(){
   const waiting=status==='queued'||status==='uploading';
   const accepted=status==='accepted';
   const canPoll=!!movie&&!invalid&&['collecting','assembling','ready','failed'].includes(movie.status);
-  function adopt(data){const {personalToken,...state}=data;setMovie(state);if(personalToken)setPersonal(personalToken);history.replaceState(null,'',ownUrl(state));setConsent(c=>({...c,adult:true}));setJoin(null);setInvalid(false);}
+  function adopt(data){const {personalToken,...state}=data;setMovie(state);if(personalToken)setPersonal(personalToken);history.replaceState(null,'',ownUrl(state));setJoin(null);setInvalid(false);}
   useEffect(()=>{
     active.current=true;let cancelled=false;
     async function restore(){
@@ -225,8 +221,14 @@ export default function ScenePage(){
   const title=removalRequested?'Movie removal requested':join?'Continue the movie':movie?.canViewFinal?'Your movie is ready!':accepted?'Scene saved!':movie?'Scene '+slot+' of 5':'Start a movie';
   const exhausted=status==='retryable'&&movie.myScene.canRetake===false;
   const canRecord=!exhausted&&local&&!invalid&&!beta&&movie&&!movie.canViewFinal&&!accepted&&!waiting&&allConsent&&(slot===1||reference);
-  const checks=<div className="grid gap-2 text-sm">{Object.entries(consentLabels).map(([key,label])=>
-    <label key={key} className="flex items-start gap-3"><input className="mt-0.5" type="checkbox" checked={consent[key]} disabled={busy} onChange={e=>{if(!e.target.checked)onTake(null);setConsent({...consent,[key]:e.target.checked});}}/>{label}</label>)}</div>;
+  const checks=<label className="flex items-start gap-3 text-sm">
+    <input className="mt-0.5" type="checkbox" checked={allConsent} disabled={busy} onChange={e=>{
+      const agreed=e.target.checked;
+      if(!agreed)onTake(null);
+      setConsent(sceneConsent(agreed));
+    }}/>
+    <span>I’m 18 or older and have the rights to my clip and permission from everyone in it. I agree to include it in the movie, which other players can download and share outside the app.</span>
+  </label>;
   const count=movie?.slots.filter(s=>s.status==='accepted').length||0;
   if(inCamera&&canRecord)return <main className="mx-auto flex min-h-dvh max-w-[440px] flex-col gap-2 px-4 py-3">
     <header className="flex min-h-11 items-center justify-between gap-2">
