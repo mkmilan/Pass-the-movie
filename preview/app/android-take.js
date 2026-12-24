@@ -56,10 +56,13 @@ export async function prepareAndroidTake(player,stream,width,height,rect){
   }
   function snapshot(timestamp){
     const timing={timestamp,duration:FRAME};
-    if(latest&&latest.displayWidth===width&&latest.displayHeight===height&&!latest.rotation){
-      return new VideoSample(latest.clone(),timing);
-    }
-    ctx.drawImage(latest||player,...rect,0,0,width,height);
+    // Android can report the requested display dimensions while a cloned
+    // VideoFrame still contains the full sensor raster. Always bake the crop
+    // into a fixed-size canvas before encoding. For rotation or a mismatched
+    // display rectangle, use the already oriented viewfinder.
+    const frame=latest&&!latest.rotation&&latest.displayWidth===player.videoWidth&&
+      latest.displayHeight===player.videoHeight?latest:player;
+    ctx.drawImage(frame,...rect,0,0,width,height);
     return new VideoSample(canvas,timing);
   }
   function cancel(){
@@ -92,7 +95,7 @@ export async function prepareAndroidTake(player,stream,width,height,rect){
       function sample(){
         if(cancelled||finishing)return;
         const t=last<0?0:(performance.now()-start)/1000;
-        if(queued>=6||t-last<FRAME||t>=SECONDS-FRAME)return;
+        if(queued>=6||t-last<FRAME||t>SECONDS-2*FRAME)return;
         try{enqueue(t);last=t;}catch(e){fail(e);}
       }
       function tick(){sample();if(!cancelled&&!finishing)frame=requestAnimationFrame(tick);}

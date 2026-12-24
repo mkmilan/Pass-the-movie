@@ -99,7 +99,8 @@ export default function CameraCapture({onTake,disabled=false,children,autoOpen=f
       if(/Android/i.test(navigator.userAgent)&&window.VideoEncoder&&window.VideoFrame){
         const {prepareAndroidTake}=await import('./android-take');
         if(ticket!==epoch.current)return;
-        const prepared=await prepareAndroidTake(video.current,s,needsCrop?W:w,needsCrop?H:h,crop(w,h));
+        const fixedSize=boundedCapture||needsCrop;
+        const prepared=await prepareAndroidTake(video.current,s,fixedSize?W:w,fixedSize?H:h,crop(w,h));
         if(ticket!==epoch.current){prepared?.cancel();return;}
         androidTake.current=prepared;
       }
