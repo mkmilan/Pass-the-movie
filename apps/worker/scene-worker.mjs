@@ -8,7 +8,9 @@ import { GAME_RULES as R } from '../../packages/shared/rules.mjs';
 import { createAssemblyWorker } from './assembly-worker.mjs';
 
 const MAX_ATTEMPTS=3, LEASE_MS=240000;
-const permanent=new Set(['MEDIA_INVALID','MEDIA_UNSUPPORTED','MEDIA_DURATION','MEDIA_AV_OFFSET','MEDIA_TOO_LARGE']);
+// Do not spend multiple full timeouts on the same input. The browser
+// can offer an explicit retry while the player still has the recording.
+const permanent=new Set(['MEDIA_TIMEOUT','MEDIA_INVALID','MEDIA_UNSUPPORTED','MEDIA_DURATION','MEDIA_AV_OFFSET','MEDIA_TOO_LARGE']);
 const updateScope=(movie,t)=>({_id:movie._id,revision:movie.revision,status:'collecting',activeSlot:movie.work.slot,expiresAt:{$gt:t},[slotPath(movie.work.slot)+'status']:'queued',[slotPath(movie.work.slot)+'generation']:movie.work.generation,'work.jobId':movie.work.jobId,'work.leaseId':movie.work.leaseId,'work.status':'running','work.leaseUntil':{$gt:t}});
 export function createSceneWorker({collections:{movies,grants},storage,media=createMediaProcessor(),now=()=>new Date()}) {
   const assembly=createAssemblyWorker({collections:{movies},storage,media,now});
@@ -66,6 +68,7 @@ export function createSceneWorker({collections:{movies,grants},storage,media=cre
     const m=await claim();if(!m){const didWork=await assembly.runOne();if(didWork)await cleanOne();return didWork;}
     const job=m.work,n=job.slot,p=slotPath(n),raw=m.slots[n-1].rawKey,base='movies/'+m.publicId+'/',suffix=job.jobId+'/'+job.leaseId;
     const normalizedKey=base+'normalized/'+n+'/'+suffix+'.mp4',lastFrameKey=base+'frames/'+n+'/'+suffix+'.jpg';
+    const stagedKey=base+'staged/'+n+'/'+suffix+'.webm';
     let dir,accepted=false,lost=false,heartbeatBusy=false;
     const controller=new AbortController(),processor=media.withSignal?.(controller.signal)||media;
     const loseLease=()=>{lost=true;controller.abort();};
@@ -83,9 +86,11 @@ export function createSceneWorker({collections:{movies,grants},storage,media=cre
       dir=await mkdtemp(join(tmpdir(),'ptm-normalize-'));
       const input=join(dir,'raw.clip');await storage.get(raw,input,{etag:m.slots[n-1].rawETag||undefined});
       if(lost)throw new Error('LEASE_LOST');
-      const out=await processor.normalizeScene(input,dir,n);
+      const out=n<R.sceneCount&&processor.prepareHandoff?
+        await processor.prepareHandoff(input,dir,n):await processor.normalizeScene(input,dir,n);
       if(lost)throw new Error('LEASE_LOST');
-      await storage.put(normalizedKey,out.scene,'video/mp4');
+      if(out.staged)await storage.put(stagedKey,out.staged,'video/webm');
+      else await storage.put(normalizedKey,out.scene,'video/mp4');
       if(lost)throw new Error('LEASE_LOST');
       await storage.put(lastFrameKey,out.still,'image/jpeg');
       if(lost)throw new Error('LEASE_LOST');
@@ -94,7 +99,9 @@ export function createSceneWorker({collections:{movies,grants},storage,media=cre
         ? {[slotPath(n+1)+'status']:'open',activeSlot:n+1,work:null}
         : {status:'assembling',activeSlot:null,work:{jobId:randomUUID(),type:'assemble',slot:null,generation:null,status:'pending',attempt:0,nextRunAt:t,leaseId:null,leaseUntil:null,lastErrorCode:null}};
       const commit=await movies.updateOne(updateScope(m,t),{$set:{
-        [p+'status']:'accepted',[p+'acceptedAt']:t,[p+'normalizedKey']:normalizedKey,[p+'lastFrameKey']:lastFrameKey,[p+'mediaSummary']:out.summary,[p+'rawKey']:null,[p+'rawETag']:null,[p+'errorCode']:null,...next
+        [p+'status']:'accepted',[p+'acceptedAt']:t,[p+'normalizedKey']:out.staged?null:normalizedKey,
+        ...(out.staged?{[p+'stagedKey']:stagedKey}:{}),
+        [p+'lastFrameKey']:lastFrameKey,[p+'mediaSummary']:out.summary??null,[p+'rawKey']:null,[p+'rawETag']:null,[p+'errorCode']:null,...next
       },$addToSet:{cleanupPending:raw},$inc:{revision:1}});
       accepted=commit.modifiedCount===1;
     }catch(e){
@@ -105,6 +112,12 @@ export function createSceneWorker({collections:{movies,grants},storage,media=cre
           await movies.updateOne(updateScope(m,t),{$set:{'work.status':'pending','work.leaseId':null,'work.leaseUntil':null,'work.nextRunAt':new Date(t.getTime()+1000*2**job.attempt),'work.lastErrorCode':code},$inc:{revision:1}});
         }else{
           const patch={$set:{[p+'status']:'retryable',[p+'errorCode']:code,[p+'rawKey']:null,[p+'rawETag']:null,work:null},$inc:{revision:1}};
+          // Allow one replacement for a server timeout, still subject to
+          // the normal request limits and shared upload budget.
+          if(code==='MEDIA_TIMEOUT'&&!m.slots[n-1].timeoutCredited&&m.slots[n-1].uploadCount>0){
+            patch.$set[p+'timeoutCredited']=true;
+            patch.$inc[p+'uploadCount']=-1;
+          }
           if(raw)patch.$addToSet={cleanupPending:raw};
           await movies.updateOne(updateScope(m,t),patch);
         }
@@ -116,8 +129,8 @@ export function createSceneWorker({collections:{movies,grants},storage,media=cre
         // Check the database first; if unavailable, leave unique keys for reconciliation.
         try{
           const current=await movies.findOne({_id:m._id});
-          for(const key of [normalizedKey,lastFrameKey]){
-            if(current?.slots?.[n-1].normalizedKey===key||current?.slots?.[n-1].lastFrameKey===key)continue;
+          for(const key of [normalizedKey,lastFrameKey,...(processor.prepareHandoff?[stagedKey]:[])]){
+            if(current?.slots?.[n-1].stagedKey===key||current?.slots?.[n-1].normalizedKey===key||current?.slots?.[n-1].lastFrameKey===key)continue;
             try{await storage.remove(key);}catch{if(current)await movies.updateOne({_id:m._id},{$addToSet:{cleanupPending:key}});}
           }
         }catch{console.warn('SCENE_OUTPUT_RECONCILIATION_REQUIRED');}

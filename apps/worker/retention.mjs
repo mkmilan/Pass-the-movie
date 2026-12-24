@@ -12,12 +12,13 @@ export function deletionPatch(now,status='deleting'){
 // including files uploaded before the acceptance/publication CAS.
 export function protectedKeys(movie){
   const keys=new Set();
-  for(const s of movie?.slots||[])for(const field of ['rawKey','normalizedKey','lastFrameKey'])if(s[field])keys.add(s[field]);
+  for(const s of movie?.slots||[])for(const field of ['rawKey','normalizedKey','lastFrameKey','stagedKey'])if(s[field])keys.add(s[field]);
   if(movie?.final?.key)keys.add(movie.final.key);
   const w=movie?.work;
   if(w?.status==='running'&&w.jobId&&w.leaseId){
     const base='movies/'+movie.publicId+'/',suffix=w.jobId+'/'+w.leaseId;
     if(w.type==='normalize'){
+      keys.add(base+'staged/'+w.slot+'/'+suffix+'.webm');
       keys.add(base+'normalized/'+w.slot+'/'+suffix+'.mp4');
       keys.add(base+'frames/'+w.slot+'/'+suffix+'.jpg');
     }else if(w.type==='assemble')keys.add(base+'final/'+suffix+'.mp4');

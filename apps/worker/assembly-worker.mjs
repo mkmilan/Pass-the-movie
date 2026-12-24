@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GAME_RULES as R } from '../../packages/shared/rules.mjs';
@@ -27,11 +27,21 @@ export function createAssemblyWorker({collections:{movies},storage,media=createM
       catch{loseLease();}finally{heartbeatBusy=false;}
     },20000);heartbeat.unref();
     try{
-      if(m.slots.length!==R.sceneCount||m.slots.some((s,i)=>s.number!==i+1||s.status!=='accepted'||!s.normalizedKey))throw new Error('ASSEMBLY_SOURCE_INVALID');
+      if(m.slots.length!==R.sceneCount||m.slots.some((s,i)=>s.number!==i+1||s.status!=='accepted'||(!s.normalizedKey&&!(s.stagedKey&&processor.finishStaged&&i<R.sceneCount-1))))throw new Error('ASSEMBLY_SOURCE_INVALID');
       dir=await mkdtemp(join(tmpdir(),'ptm-assemble-'));
       const inputs=[];
       for(const s of m.slots){
-        const path=join(dir,'scene-'+s.number+'.mp4');await storage.get(s.normalizedKey,path);inputs.push(path);
+        const path=join(dir,'scene-'+s.number+'.mp4');
+        if(s.normalizedKey)await storage.get(s.normalizedKey,path);
+        else{
+          // A restart, a missed cache write, or a very quick handoff can
+          // leave a verified WebM. Finish it inside the assembly lease.
+          const source=join(dir,'source-'+s.number+'.webm');
+          await storage.get(s.stagedKey,source);
+          const out=await processor.finishStaged(source,dir,s.number);
+          await rename(out.scene,path);
+        }
+        inputs.push(path);
         if(lost)throw new Error('LEASE_LOST');
       }
       const out=await processor.assembleMovie(inputs,dir);
@@ -42,7 +52,7 @@ export function createAssemblyWorker({collections:{movies},storage,media=createM
       const set={status:'ready',activeSlot:null,readyAt:at,expiresAt,final:{key,bytes:out.summary.bytes,duration:out.summary.duration,frames:out.summary.frames,publishedAt:at},work:null};
       const obsolete=[];
       for(const [i,s] of m.slots.entries()){
-        for(const name of ['rawKey','normalizedKey','lastFrameKey']){
+        for(const name of ['rawKey','normalizedKey','lastFrameKey','stagedKey']){
           if(s[name])obsolete.push(s[name]);
           set['slots.'+i+'.'+name]=null;
         }

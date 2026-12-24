@@ -5,7 +5,9 @@ global.self={location:{href:'file:///encoder.js'}};
 const factory=require('@ffmpeg/core');
 const common=['-protocol_whitelist','file','-format_whitelist','mov,matroska,webm','-max_alloc','50331648','-probesize','5000000','-analyzeduration','5000000','-threads','1'];
 const metadata=['-map_metadata','-1','-map_chapters','-1','-movflags','+faststart'];
-const audio=['-c:a','aac','-b:a','96k','-ar','48000','-ac','2'];
+// Use fixed MJPEG Huffman tables for both still paths. The WASM optimal
+// table search can hang on individual frames (covered by the silent VP8 test).
+const audio=['-c:a','aac','-aac_coder','fast','-b:a','96k','-ar','48000','-ac','2'];
 const check=ok=>{if(!ok)throw Error('MEDIA_INVALID')};
 async function encode(){
   const {validateSource}=await import('./media.mjs');
@@ -41,14 +43,40 @@ async function encode(){
     const source=validateSource(info,frames);
     const rot=Number(v.side_data_list?.find(s=>s.rotation!=null)?.rotation||0);
     check(Math.abs(rot)%180===90?v.width>v.height:v.height>v.width);
-    const filter='setpts=PTS-STARTPTS,fps=30,scale=540:960:force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=tv,pad=540:960:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame=90,setpts=PTS-STARTPTS';
-    const af='asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo,apad,atrim=end_sample=144000,asetpts=N/SR/TB';
+    // The pilot captures at the delivery size. Only resize older or rotated clips.
+    const resize=v.width===540&&v.height===960&&rot===0&&v.pix_fmt==='yuv420p'&&v.color_range!=='pc'?'':
+      'scale=540:960:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=tv,pad=540:960:(ow-iw)/2:(oh-ih)/2,';
+    const filter='setpts=PTS-STARTPTS,fps=30,'+resize+'setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame=90,setpts=PTS-STARTPTS';
+    const af='asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo,apad=whole_len=144000,atrim=end_sample=144000,asetpts=N/SR/TB';
     const mark=process.argv[2]==='last';
     if(mark)core.FS.writeFile('brand.png',fs.readFileSync(__dirname+'/brand.png'));
-    run(...common,'-i',raw,...(source.hasAudio?[]:['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']),
-      ...(mark?['-i','brand.png','-filter_complex','[0:v]'+filter+'[bg];[bg]['+(source.hasAudio?1:2)+':v]overlay=(W-w)/2:68:format=yuv420[v]','-map','[v]']:['-map','0:v:0','-vf',filter]),
-      '-map',source.hasAudio?'0:a:0':'1:a:0','-af',af,'-r','30','-t','3','-c:v','libx264','-preset','ultrafast','-crf','24','-maxrate','2200k','-bufsize','2200k','-threads','1','-pix_fmt','yuv420p',...audio,...metadata,result);
-    run(...common,'-i',result,'-vf','select=eq(n\\,89)','-frames:v','1','-q:v','3','last.jpg');
+    // The first four phones only need a verified last frame to pass the turn.
+    // Keep the original compressed packets in a private, stripped WebM until
+    // the background MP4 conversion succeeds. Decode audio too, even though
+    // only the still is served. Other inputs keep the full conversion path.
+    if(process.argv[2]==='handoff'&&v.codec_name==='vp8'&&v.width===540&&v.height===960&&rot===0&&v.pix_fmt==='yuv420p'&&
+       (!source.hasAudio||info.streams.some(s=>s.codec_name==='opus'))&&
+       source.duration>=2.95&&source.duration<=3.06&&+info.format.size<=2*1024*1024){
+      run(...common,'-i',raw,
+        '-map','0:v:0','-map','0:a:0?','-map_metadata','-1','-map_chapters','-1','-c','copy','take.webm',
+        '-map','0:v:0','-vf',filter.replace(resize,'')+',trim=start_frame=89:end_frame=90,setpts=PTS-STARTPTS',
+        '-map_metadata','-1','-frames:v','1','-huffman','default','-q:v','3','last.jpg',
+        ...(source.hasAudio?['-map','0:a:0','-af',af,'-t','3','-f','null','-']:[]));
+      const saved=probe('take.webm','-show_streams','-show_format');
+      const timestamps=probe('take.webm','-select_streams','v:0','-show_frames','-show_entries','frame=best_effort_timestamp_time,duration_time,pkt_duration_time,width,height,pix_fmt').frames;
+      const checked=validateSource(saved,timestamps);
+      check(checked.frames===source.frames&&checked.hasAudio===source.hasAudio);
+      output('last.jpg',900000);
+      output('take.webm',3*1024*1024);
+      return;
+    }
+    // Take frame 90 after composing the scene, without decoding the MP4 again.
+    const overlay=mark?'[bg];[bg]['+(source.hasAudio?1:2)+':v]overlay=(W-w)/2:68:format=yuv420':'';
+    const graph='[0:v]'+filter+overlay+',split=2[v][copy];[copy]trim=start_frame=89:end_frame=90,setpts=PTS-STARTPTS[jpg]';
+    run(...common,'-i',raw,...(source.hasAudio?[]:['-f','lavfi','-i','anullsrc=r=48000:cl=stereo:d=3']),
+      ...(mark?['-i','brand.png']:[]),'-filter_complex',graph,'-map','[v]',
+      '-map',source.hasAudio?'0:a:0':'1:a:0','-af',af,'-r','30','-t','3','-c:v','libx264','-preset','ultrafast','-crf','24','-maxrate','2200k','-bufsize','2200k','-threads','1','-pix_fmt','yuv420p',...audio,...metadata,result,
+      '-map','[jpg]','-map_metadata','-1','-frames:v','1','-huffman','default','-q:v','3','last.jpg');
     output('last.jpg',900000);
   }else{
     const files=Array.from({length:5},(_,i)=>'scene-'+(i+1)+'.mp4');

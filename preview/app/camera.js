@@ -19,7 +19,9 @@ function portrait(w,h){return w>0&&h>0&&Math.abs(w/h-W/H)<0.02;}
 function needsResize(w,h){return !portrait(w,h)||w>W||h>H;}
 function safeNative(w,h){return w>0&&h>0&&w<=1920&&h<=1920&&w*h<=2100000;}
 function crop(w,h){const r=W/H;return w/h>r?[(w-h*r)/2,0,h*r,h]:[0,(h-w/r)/2,w,w/r];}
-export default function CameraCapture({onTake,disabled=false,children,autoOpen=false,boundedCapture=false}) {
+export default function CameraCapture({onTake,disabled=false,children,autoOpen=false,boundedCapture=false,pilot=false}) {
+  // Match the pilot's final movie size before encoding or uploading.
+  const width=pilot?540:W,height=pilot?960:H,bitrate=pilot?1600000:2500000;
   const video=useRef(null),alive=useRef(true),camera=useRef(null),capture=useRef(null),recorder=useRef(null),timer=useRef(null),raf=useRef(null),epoch=useRef(0),url=useRef(null),framingSize=useRef(null);
   const orientationBlocked=useRef(false),androidTake=useRef(null);
   const [landscape,setLandscape]=useState(false);
@@ -100,7 +102,7 @@ export default function CameraCapture({onTake,disabled=false,children,autoOpen=f
         const {prepareAndroidTake}=await import('./android-take');
         if(ticket!==epoch.current)return;
         const fixedSize=boundedCapture||needsCrop;
-        const prepared=await prepareAndroidTake(video.current,s,fixedSize?W:w,fixedSize?H:h,crop(w,h));
+        const prepared=await prepareAndroidTake(video.current,s,fixedSize?width:w,fixedSize?height:h,crop(w,h),bitrate);
         if(ticket!==epoch.current){prepared?.cancel();return;}
         androidTake.current=prepared;
       }
@@ -122,7 +124,7 @@ export default function CameraCapture({onTake,disabled=false,children,autoOpen=f
     // Some browsers display a resized track but encode the full sensor.
     // Keep multiplayer uploads within the worker's decoded frame limit.
     if((!boundedCapture&&!needsResize(w,h))||typeof HTMLCanvasElement.prototype.captureStream!=='function')return;
-    const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
+    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d',{alpha:false}),rect=crop(w,h);
     const output=canvas.captureStream(30);
     capture.current=output;
@@ -130,7 +132,7 @@ export default function CameraCapture({onTake,disabled=false,children,autoOpen=f
     let last=-Infinity;
     function draw(now){
       if(ticket!==epoch.current)return;
-      if(now-last>=1000/30-2){ctx.drawImage(player,...rect,0,0,W,H);last=now;}
+      if(now-last>=1000/30-2){ctx.drawImage(player,...rect,0,0,width,height);last=now;}
       raf.current=requestAnimationFrame(draw);
     }
     draw(performance.now());
@@ -167,7 +169,7 @@ export default function CameraCapture({onTake,disabled=false,children,autoOpen=f
         if(mime&&!MediaRecorder.isTypeSupported(mime))continue;
         let r;
         try{
-          r=new MediaRecorder(stream,{...(mime?{mimeType:mime}:{}),videoBitsPerSecond:2500000,...(audio?{audioBitsPerSecond:96000}:{})});
+          r=new MediaRecorder(stream,{...(mime?{mimeType:mime}:{}),videoBitsPerSecond:bitrate,...(audio?{audioBitsPerSecond:96000}:{})});
           const chunks=[];let started=0,stopped=0;
           recorder.current=r;
           r.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};

@@ -22,9 +22,9 @@ async function copyMicrophone(blob,destination){
   }finally{input.dispose();}
 }
 
-export async function prepareAndroidTake(player,stream,width,height,rect){
+export async function prepareAndroidTake(player,stream,width,height,rect,bitrate=2_500_000){
   const microphone=stream.getAudioTracks()[0];
-  const quality=new Quality({bitrate:2_500_000});
+  const quality=new Quality({bitrate});
   if(microphone&&!MediaRecorder.isTypeSupported(AUDIO))return null;
   if(!await canEncodeVideo('vp8',{width,height,quality}))return null;
 

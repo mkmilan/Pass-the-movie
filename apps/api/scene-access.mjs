@@ -26,6 +26,11 @@ export function consentSnapshot(value,now) {
 export function movieDto(movie,token,grant) {
   const n=grant.slotNumber,slot=movie.slots[n-1],current=activeSlot(movie);
   const own={status:slot.status,errorCode:slot.errorCode||null,summary:slot.status==='accepted'?slot.mediaSummary:null};
+  if(slot.status==='queued'&&movie.work?.slot===n){
+    own.processing=movie.work.status==='running'?'encoding':'waiting';
+    own.uploadedAt=slot.uploadStartedAt?.toISOString();
+  }
+  if(slot.status==='retryable')own.canRetake=(slot.uploadCount||0)<3;
   const manage=mayManageTurn(movie,grant);
   return {publicId:movie.publicId,status:movie.status,activeSlot:movie.activeSlot,expiresAt:movie.expiresAt.toISOString(),
     slots:movie.slots.map(s=>({number:s.number,status:s.status})),

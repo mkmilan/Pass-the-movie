@@ -12,6 +12,7 @@ import { singleSceneConfig } from '../../packages/server/single-scene-config.mjs
 import { sceneCollections, ensureSceneIndexes } from '../../packages/server/scene-db.mjs';
 import { createStorage } from '../../packages/server/storage.mjs';
 import { createApp } from './app.mjs';
+import { MediaError } from '../worker/media.mjs';
 import { createSceneWorker } from '../worker/scene-worker.mjs';
 
 const enabled=process.env.PTM_INTEGRATION_TEST==='1';
@@ -26,8 +27,10 @@ test('local MongoDB and private object store: authenticated upload through verif
     const collections=sceneCollections(mongoose.connection.db);await ensureSceneIndexes(collections);
     await admin.send(new CreateBucketCommand({Bucket:bucket}));created=true;
     storage=createStorage(config);await storage.ready();
-    const worker=createSceneWorker({collections,storage});
-    server=createApp({config,collections,client:mongoose.connection.getClient(),storage}).listen(0,'127.0.0.1');
+    let elapsed=0;
+    const now=()=>new Date(Date.now()+elapsed);
+    const worker=createSceneWorker({collections,storage,now});
+    server=createApp({config,collections,now,client:mongoose.connection.getClient(),storage}).listen(0,'127.0.0.1');
     await once(server,'listening');const base='http://127.0.0.1:'+server.address().port+'/v1';
     let cookie='',csrf='';
     async function call(path,{method='GET',body,headers={},auth=true,origin=config.webOrigin}={}){
@@ -67,6 +70,22 @@ test('local MongoDB and private object store: authenticated upload through verif
     const bad=await upload(short,randomUUID());
     assert.equal(bad.status,202,await bad.clone().text());assert.equal(await worker.runOne(),true);
     let state=await (await call(url)).json();assert.equal(state.scene1.status,'retryable');assert.equal(state.scene1.errorCode,'MEDIA_DURATION');
+    const timedOut=createSceneWorker({collections,storage,now,media:{
+      async normalizeScene(){elapsed+=75000;throw new MediaError('MEDIA_TIMEOUT');}
+    }});
+    for(let i=0;i<2;i++){
+      assert.equal((await upload(good,randomUUID())).status,202);
+      assert.equal((await (await call(url)).json()).myScene.processing,'waiting');
+      assert.equal(await timedOut.runOne(),true);
+      const retry=(await (await call(url)).json()).myScene;
+      assert.equal(retry.status,'retryable');
+      assert.equal(retry.errorCode,'MEDIA_TIMEOUT');
+      assert.equal(retry.canRetake,true);
+      const after=await collections.movies.findOne({_id:dbMovie._id});
+      assert.equal(after.work,null);
+      assert.equal(after.slots[0].uploadCount,1+i);
+      assert.equal(after.slots[0].rawKey,null);
+    }
     const key=randomUUID(),submitted=await upload(good,key);
     assert.equal(submitted.status,202,await submitted.clone().text());
     const repeated=await upload(good,key);assert.equal(repeated.status,202);assert.equal((await repeated.json()).duplicate,true);

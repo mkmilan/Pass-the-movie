@@ -25,7 +25,17 @@ test('Android capture resamples the sensor to a portrait clip the pilot accepts'
     const id='00000000-0000-4000-8000-000000000001';
     const state={publicId:id,mySlot:1,status:'collecting',myScene:{status:'claimed'},
       slots:Array.from({length:5},(_,i)=>({number:i+1,status:i?'locked':'claimed'}))};
-    await page.route('**/v1/**',route=>route.fulfill({json:state}));
+    const attempts=[];
+    await page.route('**/v1/**',route=>{
+      const request=route.request();
+      if(request.url().endsWith('/upload')){
+        attempts.push(request.headers()['idempotency-key']);
+        assert.ok(request.postDataBuffer().includes(bytes));
+        state.myScene=attempts.length===1?{status:'retryable',errorCode:'MEDIA_TIMEOUT',canRetake:true}:{status:'accepted'};
+        return route.fulfill({status:202,json:{status:'queued'}});
+      }
+      return route.fulfill({json:state});
+    });
     await page.addInitScript(()=>{
       const Native=window.VideoEncoder;
       window.VideoEncoder=class extends Native{
@@ -47,9 +57,15 @@ test('Android capture resamples the sensor to a portrait clip the pilot accepts'
     const input=join(dir,'raw.clip');await writeFile(input,bytes);
     const {streams,format}=JSON.parse(execFileSync('ffprobe',['-v','error','-show_streams','-show_format','-of','json',input]));
     const v=streams.find(s=>s.codec_type==='video');
-    assert.deepEqual([v.width,v.height],[720,1280]);
+    assert.deepEqual([v.width,v.height],[540,960]);
     assert.ok(streams.some(s=>s.codec_name==='opus'));
     assert.ok(Math.abs(Number(format.duration)-3)<0.1);
     const out=await portableMedia().normalizeScene(input,dir,1);
     assert.equal(out.summary.frames,90);
+    await click('Use this scene');
+    await page.getByRole('timer').waitFor();
+    await click('Retry this take');
+    await page.getByText('Scene saved!',{exact:true}).first().waitFor();
+    assert.equal(attempts.length,2);
+    assert.ok(attempts[0]&&attempts[1]&&attempts[0]!==attempts[1]);
   });

@@ -56,8 +56,21 @@ function Clock({deadline}){
   const min=Math.max(0,Math.ceil((Date.parse(deadline)-now)/60000));
   return <time dateTime={deadline} className="clock">◷ {min?Math.floor(min/60)+'h '+min%60+'m left':'Time up'}</time>;
 }
+function Processing({scene,offline}){
+  const [start]=useState(()=>Date.parse(scene.uploadedAt)||Date.now());
+  const [now,tick]=useState(Date.now);
+  useEffect(()=>{const t=setInterval(()=>tick(Date.now()),1000);return()=>clearInterval(t);},[]);
+  const uploading=scene.status==='uploading';
+  return <section className="glass text-center">
+    <h2 role="status">{uploading?'Finishing upload…':scene.processing==='waiting'?'Waiting for the server…':'Processing your scene…'}</h2>
+    <p role="timer" className="my-2 text-xl font-bold tabular-nums">{Math.max(0,Math.floor((now-start)/1000))}s</p>
+    <p>{offline?'Reconnecting to check your scene…':uploading?'Keep this tab open until the upload finishes.':'Uploaded. This page updates automatically.'}</p>
+  </section>;
+}
+const serverFailure=scene=>['MEDIA_TIMEOUT','MEDIA_PROCESSING_RETRY'].includes(scene.errorCode);
 export default function ScenePage(){
   const [movie,setMovie]=useState(null),[personal,setPersonal]=useState(''),[invite,setInvite]=useState(null),[join,setJoin]=useState(null),[consent,setConsent]=useState(initialConsent),[blob,setBlob]=useState(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[progress,setProgress]=useState(null),[local,setLocal]=useState(false),[reference,setReference]=useState(null),[invalid,setInvalid]=useState(false),[removalRequested,setRemovalRequested]=useState(false),[beta,setBeta]=useState(false),[startKey,setStartKey]=useState('');
+  const [pollOffline,setPollOffline]=useState(false);
   const [pilot,setPilot]=useState(false);
   const [fullFrame,setFullFrame]=useState(false);
   const [inCamera,setInCamera]=useState(false);
@@ -102,21 +115,23 @@ export default function ScenePage(){
   },[]);
   useEffect(()=>{
     if(!path||!canPoll||busy)return;
-    let cancelled=false,timer,inFlight=false,terminal=false;
+    let cancelled=false,timer,inFlight=false,terminal=false,controller;
     async function refresh(){
       if(cancelled||document.hidden||inFlight||terminal)return;
       inFlight=true;
+      controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),12000);
       try{
-        const data=await request(scoped(path,slot));
-        if(!cancelled){setMovie(data);setInvite(old=>data.canInvite&&old?.expiresAt===data.inviteDeadline?old:null);if(data.myScene.status==='retryable'&&waiting){setBlob(null);attempt.current=null;}}
+        const data=await request(scoped(path,slot),{signal:controller.signal});
+        if(!cancelled){setPollOffline(false);setMovie(data);setInvite(old=>data.canInvite&&old?.expiresAt===data.inviteDeadline?old:null);if(waiting)releaseTake(data.myScene);}
       }catch(e){
-        if(!cancelled){setError(e.message);if(['NOT_FOUND','TURN_EXPIRED','MOVIE_EXPIRED','ACCESS_REQUIRED'].includes(e.message)){terminal=true;setInvalid(true);setBlob(null);setInvite(null);setPersonal('');}}
-      }finally{inFlight=false;if(!cancelled&&!terminal)timer=setTimeout(refresh,waiting||movie.status==='assembling'?2500:15000);}
+        if(!cancelled){setPollOffline(true);if(['NOT_FOUND','TURN_EXPIRED','MOVIE_EXPIRED','ACCESS_REQUIRED'].includes(e.message)){terminal=true;setError(e.message);setInvalid(true);setBlob(null);setInvite(null);setPersonal('');}}
+      }finally{clearTimeout(timeout);inFlight=false;if(!cancelled&&!terminal)timer=setTimeout(refresh,waiting||movie.status==='assembling'?2500:15000);}
     }
     const focus=()=>{clearTimeout(timer);refresh();};
     timer=setTimeout(refresh,waiting||movie.status==='assembling'?1500:10000);
     window.addEventListener('focus',focus);document.addEventListener('visibilitychange',focus);
-    return()=>{cancelled=true;clearTimeout(timer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus);};
+    return()=>{cancelled=true;controller?.abort();clearTimeout(timer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus);};
   },[path,slot,canPoll,waiting,busy,movie?.status]);
   const canReference=!!movie?.canReference&&!invalid;
   useEffect(()=>{
@@ -143,19 +158,29 @@ export default function ScenePage(){
     const data=await post('/movies/'+encodeURIComponent(join.id)+'/claim',{adult:true,inviteToken:join.token});if(active.current)adopt(data);
   });}
   function onTake(take){setBlob(take);attempt.current=null;setError('');}
+  function releaseTake(scene){
+    if(scene.status==='accepted'||scene.status==='retryable'){
+      attempt.current=null;
+      if(scene.status==='accepted'||!serverFailure(scene)||scene.canRetake===false)setBlob(null);
+    }
+  }
   function applyUploadState(data){
     if(!active.current)return;
     setMovie(data);
     if(['accepted','queued','uploading','retryable'].includes(data.myScene.status))setInCamera(false);
-    if(data.myScene.status==='retryable'){setBlob(null);attempt.current=null;}
+    releaseTake(data.myScene);
   }
   async function submit(){
     if(!movie||!blob||!Object.values(consent).every(Boolean)||busy||waiting||accepted||invalid)return;
     await action(async()=>{
       setProgress(0);if(!attempt.current)attempt.current=crypto.randomUUID();
       try{
-        await (beta||process.env.NEXT_PUBLIC_PTM_DIRECT_UPLOADS==='true'?sendDirectClip:sendClip)(movie,blob,attempt.current,consent,p=>{if(active.current)setProgress(p);});
-        applyUploadState(await request(scoped(path,slot)));
+        const received=await (beta||process.env.NEXT_PUBLIC_PTM_DIRECT_UPLOADS==='true'?sendDirectClip:sendClip)(movie,blob,attempt.current,consent,p=>{if(active.current)setProgress(p);});
+        // A queued receipt already confirms a durable upload. Let the
+        // cancellable status poll handle any connection loss from here.
+        if(received?.status==='queued'){
+          applyUploadState({...movie,myScene:{status:'queued',processing:'waiting'}});
+        }else applyUploadState(await request(scoped(path,slot)));
       }catch(e){
         try{applyUploadState(await request(scoped(path,slot)));}catch{}
         throw e;
@@ -198,7 +223,8 @@ export default function ScenePage(){
   });}
   const allConsent=Object.values(consent).every(Boolean);
   const title=removalRequested?'Movie removal requested':join?'Continue the movie':movie?.canViewFinal?'Your movie is ready!':accepted?'Scene saved!':movie?'Scene '+slot+' of 5':'Start a movie';
-  const canRecord=local&&!invalid&&!beta&&movie&&!movie.canViewFinal&&!accepted&&!waiting&&allConsent&&(slot===1||reference);
+  const exhausted=status==='retryable'&&movie.myScene.canRetake===false;
+  const canRecord=!exhausted&&local&&!invalid&&!beta&&movie&&!movie.canViewFinal&&!accepted&&!waiting&&allConsent&&(slot===1||reference);
   const checks=<div className="grid gap-2 text-sm">{Object.entries(consentLabels).map(([key,label])=>
     <label key={key} className="flex items-start gap-3"><input className="mt-0.5" type="checkbox" checked={consent[key]} disabled={busy} onChange={e=>{if(!e.target.checked)onTake(null);setConsent({...consent,[key]:e.target.checked});}}/>{label}</label>)}</div>;
   const count=movie?.slots.filter(s=>s.status==='accepted').length||0;
@@ -208,7 +234,7 @@ export default function ScenePage(){
       <button className="min-h-11 px-2 text-sm underline" disabled={busy} onClick={()=>{if(!blob||window.confirm('Discard this take and return to scene details?')){onTake(null);setInCamera(false);}}}>Scene details</button>
     </header>
     {reference&&<details className="text-sm"><summary className="min-h-11 py-3 font-bold">Previous frame</summary><img src={reference} alt="Last frame of the previous scene" className="mx-auto max-h-[25dvh] rounded-xl"/></details>}
-    <CameraCapture boundedCapture autoOpen onTake={onTake} disabled={busy}>
+    <CameraCapture pilot={pilot} boundedCapture autoOpen onTake={onTake} disabled={busy}>
       <button className="ptm-primary" disabled={busy||!blob} onClick={submit}>Use this scene</button>
     </CameraCapture>
     {error&&<p role="alert" className="text-sm">Unable to continue: {error}</p>}
@@ -225,6 +251,7 @@ export default function ScenePage(){
       {!waiting&&(movie.inviteDeadline||slot>1&&movie.turnExpiresAt)&&<Clock key={movie.inviteDeadline||movie.turnExpiresAt} deadline={movie.inviteDeadline||movie.turnExpiresAt}/>}
     </div>}
     {notice&&<p role="status">{notice}</p>}
+    {pollOffline&&!waiting&&!invalid&&<p role="status">Reconnecting to check your movie…</p>}
     {error&&<p role="alert" className="rounded-xl border p-3 text-sm">{invalid?'Access unavailable. Try your private link or ask for a fresh invitation.':'Unable to continue · '+error}</p>}
     {loading?<p>Checking your session…</p>:!local?<p>This screen is not enabled on this host.</p>:invalid?<><h1>{removalRequested?'Movie removed':'Turn unavailable'}</h1>
       <p>{removalRequested?'Previously downloaded copies cannot be recalled.':'The link may have expired or been replaced.'}</p><Restore/></>:!movie?<>
@@ -253,15 +280,18 @@ export default function ScenePage(){
         </div>}
         {movie.canReplace&&!movie.canInvite&&<button className="ptm-secondary" disabled={busy} onClick={replace}>Replace unfinished turn</button>}
         {['collecting','assembling'].includes(movie.status)&&<Alerts movie={movie} request={request} post={post}/>}
-      </section>:waiting?<section className="glass text-center" role="status"><h2>Processing your scene…</h2><p>Keep this tab open. This may take a minute.</p></section>:<>
+      </section>:waiting?<Processing scene={movie.myScene} offline={pollOffline}/>:<>
         {slot>1?(reference?<button type="button" className={'still reference'+(fullFrame?' full':'')} aria-label={fullFrame?'Return to close-up':'Show the full last frame'} aria-pressed={fullFrame} onClick={()=>setFullFrame(v=>!v)}>
           <img src={reference} alt="Last frame of the previous scene"/>
           <span aria-hidden="true">{fullFrame?'×':'⛶'}</span></button>:<p>Loading the previous frame…</p>):<div className="still poster"><img src="/night-shift.webp" alt=""/></div>}
         <div className="center"><h1 className="hero">{slot>1?'Your turn':'First take'}</h1>
           <p>{slot>1?'Continue from this frame.':'Start the story.'}<br/>You get 3 seconds.</p></div>
-        {status==='retryable'&&<p role="alert">Scene rejected · {movie.myScene.errorCode}. Please retake.</p>}
+        {status==='retryable'&&<p role="alert">{exhausted?(slot===1?'Upload limit reached. Start a new movie.':'Upload limit reached. Ask for a new invitation.'):
+          serverFailure(movie.myScene)?(blob?'The server couldn’t finish. Your take is still here.':'The server couldn’t finish. Please record again.'):'We couldn’t read this clip. Please record again.'}</p>}
+        {status==='retryable'&&blob&&serverFailure(movie.myScene)&&!exhausted&&<button className="ptm-secondary" disabled={busy||!canRecord} onClick={submit}>Retry this take</button>}
+        {progress!==null&&<p role="status">Uploading… {progress}%</p>}
         {!allConsent&&checks}
-        {beta?<p role="status" className="glass">Cloud recording is disabled until the hosting and media security checks pass.</p>:
+        {exhausted?(slot===1?<a className="ptm-primary" href="/scene">Start a new movie</a>:null):beta?<p role="status" className="glass">Cloud recording is disabled until the hosting and media security checks pass.</p>:
           <button className="ptm-primary" disabled={!canRecord||busy} onClick={()=>{setInCamera(true);window.scrollTo(0,0);}}><CameraIcon/>Open camera</button>}
         <How/>
       </>}
