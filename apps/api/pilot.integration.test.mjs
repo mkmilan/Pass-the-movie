@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {randomUUID} from 'node:crypto';
+import {pilotStore} from './pilot-store.mjs';
+
+test('pilot store serializes uploads at the byte cap, expires data and limits prefix cleanup',{skip:process.env.PTM_INTEGRATION_TEST!=='1'},async t=>{
+  const client=await new mongoose.mongo.MongoClient('mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true').connect();
+  const db=client.db('pilot_test_'+randomUUID());
+  const dir=await mkdtemp(join(tmpdir(),'ptm-store-test-'));
+  t.after(async()=>{await db.dropDatabase();await client.close();await rm(dir,{recursive:true,force:true});});
+  const store=await pilotStore(db,client,8);
+  const path=join(dir,'clip'),prefix='movies/'+randomUUID()+'/';
+  await writeFile(path,'123456');
+  const attempts=await Promise.allSettled(['raw/a','raw/b'].map(name=>store.put(prefix+name,path,'video/mp4')));
+  assert.equal(attempts.filter(a=>a.status==='fulfilled').length,1);
+  const page=await store.listPage({prefix});assert.equal(page.objects.length,1);
+  const key=page.objects[0].key;
+  await store.get(key,path+'2');assert.equal(await readFile(path+'2','utf8'),'123456');
+  assert.equal((await store.listPage({prefix:'movies/'+randomUUID()+'/'})).objects.length,0);
+  const collection=db.collection('pilot_media');
+  assert.ok((await collection.indexes()).some(x=>x.key.purgeAt===1&&x.expireAfterSeconds===0));
+  await collection.updateOne({_id:key},{$set:{purgeAt:new Date(0)}});
+  await assert.rejects(store.get(key,path+'3'),/OBJECT_UNAVAILABLE/);
+  await store.remove(key);await store.remove(key);
+  assert.equal((await store.listPage({prefix})).objects.length,0);
+});

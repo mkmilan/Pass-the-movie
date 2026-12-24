@@ -6,7 +6,7 @@ import Alerts,{Restore} from './alerts';
 import {inviteMessage} from './reminders.mjs';
 import CameraCapture from './camera';
 import FinalReveal from './final-reveal';
-import { browserApiBase as apiBase, betaBrowser, fetchPrivateMedia, sendDirectClip } from './api';
+import { browserApiBase as apiBase, isPilot, betaBrowser, fetchPrivateMedia, sendDirectClip } from './api';
 
 const initialConsent={adult:false,permissions:false,combineAndDownload:false,externalSharing:false};
 const consentLabels={
@@ -58,6 +58,7 @@ function Clock({deadline}){
 }
 export default function ScenePage(){
   const [movie,setMovie]=useState(null),[personal,setPersonal]=useState(''),[invite,setInvite]=useState(null),[join,setJoin]=useState(null),[consent,setConsent]=useState(initialConsent),[blob,setBlob]=useState(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[progress,setProgress]=useState(null),[local,setLocal]=useState(false),[reference,setReference]=useState(null),[invalid,setInvalid]=useState(false),[removalRequested,setRemovalRequested]=useState(false),[beta,setBeta]=useState(false),[startKey,setStartKey]=useState('');
+  const [pilot,setPilot]=useState(false);
   const [fullFrame,setFullFrame]=useState(false);
   const [inCamera,setInCamera]=useState(false);
   const attempt=useRef(null),active=useRef(true);
@@ -71,7 +72,17 @@ export default function ScenePage(){
     active.current=true;let cancelled=false;
     async function restore(){
       try{
-        apiBase();setLocal(true);setBeta(betaBrowser());
+        apiBase();setLocal(true);setBeta(betaBrowser());setPilot(isPilot());
+        if(isPilot()){
+          const key=location.hash.match(/^#test=([A-Za-z0-9_-]{43})$/)?.[1];
+          if(key){
+            setStartKey(key);
+            try{sessionStorage.setItem('ptm-test',key);}catch{}
+            history.replaceState(null,'',location.pathname+location.search);
+          }else{
+            try{setStartKey(sessionStorage.getItem('ptm-test')||'');}catch{}
+          }
+        }
         const loc=new URL(window.location.href),parts=loc.pathname.split('/').filter(Boolean),token=loc.hash.slice(1);
         const id=parts.length===2&&['join','access'].includes(parts[0])?parts[1]:loc.searchParams.get('movie');
         if(!id)return;
@@ -127,7 +138,7 @@ export default function ScenePage(){
     try{await fn();}catch(e){if(active.current)setError(e.message);}
     finally{if(active.current)setBusy(false);}
   }
-  function start(){if(consent.adult)action(async()=>{const data=await post('/movies',{adult:true,...(beta?{betaStartKey:startKey}:{})});if(active.current){setStartKey('');adopt(data);}});}
+  function start(){if(consent.adult)action(async()=>{const data=await post('/movies',{adult:true,...((beta||pilot)?{betaStartKey:startKey}:{})});if(active.current){setStartKey('');adopt(data);}});}
   function accept(){if(join&&consent.adult)action(async()=>{
     const data=await post('/movies/'+encodeURIComponent(join.id)+'/claim',{adult:true,inviteToken:join.token});if(active.current)adopt(data);
   });}
@@ -219,9 +230,11 @@ export default function ScenePage(){
       <p>{removalRequested?'Previously downloaded copies cannot be recalled.':'The link may have expired or been replaced.'}</p><Restore/></>:!movie?<>
       <h1>{join?'You’re up next':'Start a movie'}</h1>
       <p className="text-center">{join?'Accept to see the previous frame. The 24-hour clock starts when your friend creates the link.':'Make the first three seconds your own.'}</p>
-      {checks}
+      {pilot&&<p className="glass text-sm">Private test · Adults only. Use objects or scenery. Leave faces, personal details and private conversations out. Clips are stored temporarily in Frankfurt. <a className="underline" href="/privacy">Recording rules</a></p>}
+      {pilot&&!join&&!startKey&&<p className="glass">Open your tester link to start a movie, or use your friend’s invitation to continue one.</p>}
+      {(join||!pilot||startKey)&&checks}
       {beta&&!join&&<label className="grid gap-2 text-sm">Private beta start key<input type="password" autoComplete="off" value={startKey} onChange={e=>setStartKey(e.target.value)} maxLength={43}/></label>}
-      <button className="ptm-primary" disabled={!allConsent||busy||(beta&&!join&&startKey.length!==43)} onClick={join?accept:start}>{join?'Accept turn':'Start a movie'}</button>
+      <button className="ptm-primary" disabled={!allConsent||busy||((beta||pilot)&&!join&&startKey.length!==43)} onClick={join?accept:start}>{join?'Accept turn':'Start a movie'}</button>
       {!join&&<Restore/>}<How/>
     </>:<>
       {movie.canViewFinal?<><h1>Your movie is ready!</h1><FinalReveal movie={movie} apiOrigin={apiBase()}/></>:accepted?<section className="grid gap-4">
@@ -230,6 +243,7 @@ export default function ScenePage(){
           movie.inviteExpired?'Your friend missed the deadline. Pass this scene to someone else.':
           movie.canInvite&&!movie.inviteDeadline?'Choose one friend to continue. They’ll only see your last frame.':
           movie.inviteDeadline?'Waiting for scene '+movie.activeSlot+'.':'Come back when all five scenes are in.'}</p>
+        {pilot&&personal&&<button className="ptm-secondary" onClick={()=>action(()=>copy(linkFor(movie,'access',personal)))}>Copy my private return link</button>}
         {movie.canInvite&&!invite&&<button className="ptm-primary" disabled={busy} onClick={createInvite}>{movie.inviteExpired?'Invite another friend':movie.inviteDeadline?'Replace invitation link':'Create invitation'}</button>}
         {invite&&movie.canInvite&&<div className="glass grid gap-3">
           <p className="text-sm">{inviteMessage(invite)}</p>
@@ -239,7 +253,7 @@ export default function ScenePage(){
         </div>}
         {movie.canReplace&&!movie.canInvite&&<button className="ptm-secondary" disabled={busy} onClick={replace}>Replace unfinished turn</button>}
         {['collecting','assembling'].includes(movie.status)&&<Alerts movie={movie} request={request} post={post}/>}
-      </section>:waiting?<p role="status">Processing your scene…</p>:<>
+      </section>:waiting?<section className="glass text-center" role="status"><h2>Processing your scene…</h2><p>Keep this tab open. This may take a minute.</p></section>:<>
         {slot>1?(reference?<button type="button" className={'still reference'+(fullFrame?' full':'')} aria-label={fullFrame?'Return to close-up':'Show the full last frame'} aria-pressed={fullFrame} onClick={()=>setFullFrame(v=>!v)}>
           <img src={reference} alt="Last frame of the previous scene"/>
           <span aria-hidden="true">{fullFrame?'×':'⛶'}</span></button>:<p>Loading the previous frame…</p>):<div className="still poster"><img src="/night-shift.webp" alt=""/></div>}
@@ -263,6 +277,6 @@ export default function ScenePage(){
       </details>
     </>}
     <footer className="flex gap-4"><a href="/privacy">Privacy and rules</a><a href={movie?'/report?movie='+encodeURIComponent(movie.publicId):'/report'}>Report a concern</a></footer>
-    <small className="text-center">{beta?'Private staging · Recording disabled':'Local test · Synthetic recordings only'}</small>
+    <small className="text-center">{pilot?'Private test · Videos expire automatically':beta?'Private staging · Recording disabled':'Local test · Synthetic recordings only'}</small>
   </main>;
 }

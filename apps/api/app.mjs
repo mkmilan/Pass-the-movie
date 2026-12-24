@@ -1,3 +1,4 @@
+import {servePilot} from './pilot-web.mjs';
 import express from 'express';
 import { createSceneRouter } from './scene-routes.mjs';
 
@@ -25,6 +26,7 @@ export function createApp(scene = null, databaseReady = null) {
     });
   }
   if (scene) app.use('/v1', createSceneRouter(scene));
+  if(scene?.config.mode==='pilot')servePilot(app);
   app.use((_req, res) => res.status(404).json({ code: 'NOT_FOUND' }));
   return app;
 }

@@ -1,4 +1,5 @@
 import {Brand,CameraIcon,How} from './brand';
+import StartLink from './start-link';
 export default function Home(){
   return <main className="stage home">
     <Brand/>
@@ -7,7 +8,7 @@ export default function Home(){
       <h1>Five friends.<br/>One movie.</h1>
       <p>Record three seconds.<br/>Pass the last frame to a friend.</p>
     </div>
-    <a className="ptm-primary" href="/scene"><CameraIcon/>Start a movie</a>
+    <StartLink><CameraIcon/>Start a movie</StartLink>
     <How/>
     <footer><a href="/privacy">Privacy</a> · <a href="/report">Report a concern</a> · Test version</footer>
   </main>;

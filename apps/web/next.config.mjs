@@ -10,4 +10,4 @@ const nextConfig={
     ]}];
   }
 };
-export default nextConfig;
+export default process.env.PTM_EXPORT==='true'?{output:'export',images:{unoptimized:true},experimental:{cpus:2}}:nextConfig;

@@ -7,11 +7,13 @@
     "dev": "node --env-file-if-exists=../../.env --watch server.mjs",
     "start": "node --env-file-if-exists=../../.env server.mjs",
     "test": "node --test app.test.mjs cloud.test.mjs direct-browser.test.mjs",
-    "test:scene": "node --test scene.integration.test.mjs chain.integration.test.mjs hardening.integration.test.mjs beta.integration.test.mjs direct.integration.test.mjs"
+    "test:scene": "node --test scene.integration.test.mjs chain.integration.test.mjs hardening.integration.test.mjs beta.integration.test.mjs direct.integration.test.mjs pilot.integration.test.mjs"
   },
   "dependencies": {
+    "@ffmpeg/core": "0.12.10",
+    "busboy": "^1.6.0",
     "express": "^5.1.0",
     "mongoose": "^9.0.0",
-    "busboy": "^1.6.0"
+    "web-push": "3.6.7"
   }
 }

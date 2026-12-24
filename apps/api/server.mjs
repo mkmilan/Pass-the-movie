@@ -18,6 +18,11 @@ async function start() {
     await ensureSceneIndexes(sceneCollections(mongoose.connection.db));
     console.log('Database indexes ready. Movie routes disabled.');
   }
+  if (process.env.PTM_MONGO_PILOT === 'true') {
+    if(deployment||process.env.PTM_DATABASE_ONLY==='true')throw Error('CONFLICTING_MODES');
+    const {pilot}=await import('./pilot.mjs');
+    scene=await pilot(mongoose.connection,config,process.env);
+  }
   if (deployment) {
     const collections = sceneCollections(mongoose.connection.db);
     await ensureSceneIndexes(collections);

@@ -4,6 +4,6 @@ export function validBetaStartKey(value,hash){
   return timingSafeEqual(createHash('sha256').update(value).digest(),Buffer.from(hash,'hex'));
 }
 export function cookiePolicy(config={}){
-  const secure=config.mode==='beta'&&config.secureCookies===true;
+  const secure=['beta','pilot'].includes(config.mode)&&config.secureCookies===true;
   return {name:secure?'__Host-ptm':'ptm-dev',options:{httpOnly:true,sameSite:'lax',secure,path:'/'}};
 }

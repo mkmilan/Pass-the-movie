@@ -10,7 +10,7 @@ import { createRateLimiter, RateError } from '../../packages/server/rate-limit.m
 import { BudgetError } from '../../packages/server/budget.mjs';
 import { createReporter } from './reports.mjs';
 
-export function createSceneRouter({config,collections,client,storage,now}) {
+export function createSceneRouter({config,collections,client,storage,now,wake}) {
   const router=express.Router(),access=createSceneAccess({collections,client,config,now});
   const limiter=createRateLimiter({now});
   const source=req=>req.socket.remoteAddress||'unknown';
@@ -23,9 +23,10 @@ export function createSceneRouter({config,collections,client,storage,now}) {
   const report=createReporter({collections,client,now});
   router.use((req,res,next)=>{
     const origin=req.get('Origin');
-    if(origin!==config.webOrigin && origin!==config.apiOrigin) return res.status(403).json({code:'ORIGIN_INVALID'});
+    const sameOriginRead=config.mode==='pilot'&&req.method==='GET'&&!origin&&req.get('Sec-Fetch-Site')==='same-origin';
+    if(!sameOriginRead&&origin!==config.webOrigin && origin!==config.apiOrigin) return res.status(403).json({code:'ORIGIN_INVALID'});
     res.set('Vary','Origin');
-    res.set('Access-Control-Allow-Origin',origin);
+    if(origin)res.set('Access-Control-Allow-Origin',origin);
     res.set('Access-Control-Allow-Credentials','true');
     res.set('Access-Control-Allow-Methods','GET, POST, DELETE, OPTIONS');
     res.set('Access-Control-Allow-Headers','Content-Type, X-CSRF-Token, Idempotency-Key');
@@ -45,7 +46,7 @@ export function createSceneRouter({config,collections,client,storage,now}) {
     limiter.check('report',source(req),5,600000);
     res.status(201).json(await report(req));
   });
-  router.delete('/movies/:id',json,async(req,res)=>res.status(202).json(await access.deleteMovie(req,await access.authorize(req,{mutation:true}))));
+  router.delete('/movies/:id',json,async(req,res)=>{res.status(202).json(await access.deleteMovie(req,await access.authorize(req,{mutation:true})));wake?.();});
   router.post('/movies/:id/access',json,async(req,res)=>res.json(await access.recover(req,res)));
   router.get('/movies/:id',async(req,res)=>{
     const {movie,token,grant}=await access.authorize(req);res.json(movieDto(movie,token,grant));
@@ -56,9 +57,11 @@ export function createSceneRouter({config,collections,client,storage,now}) {
     if(config.mode==='beta'&&!config.mediaEnabled)throw new SceneError('BETA_MEDIA_DISABLED',503);
     if(config.mode==='beta')throw new SceneError('DIRECT_UPLOAD_REQUIRED',409);
     res.status(202).json(await uploader.upload(req,context));
+    wake?.();
   });
   for(const phase of ['start','complete']){
     router.post('/movies/:id/scenes/:slot/upload/'+phase,json,async(req,res)=>{
+      if(config.mode==='pilot')throw new SceneError('NOT_FOUND',404);
       if(!/^[1-5]$/.test(req.params.slot))return res.status(404).json({code:'NOT_FOUND'});
       const context=await access.authorize(req,{mutation:true,slotNumber:Number(req.params.slot)});
       if(config.mode==='beta'&&!config.mediaEnabled)throw new SceneError('BETA_MEDIA_DISABLED',503);

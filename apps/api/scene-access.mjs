@@ -69,7 +69,7 @@ export function createSceneAccess({collections:c,client,config={},now=()=>new Da
     res.cookie(policy.name,token,{...policy.options,maxAge:R.collectLifetimeMs+R.readyLifetimeMs});
   }
   async function create(req,res) {
-    if(config.mode==='beta'&&!validBetaStartKey(req.body?.betaStartKey,config.startKeyHash))fail('BETA_INVITE_REQUIRED',403);
+    if(['beta','pilot'].includes(config.mode)&&!validBetaStartKey(req.body?.betaStartKey,config.startKeyHash))fail('BETA_INVITE_REQUIRED',403);
     if(req.body?.adult!==true)fail('CONSENT_REQUIRED',422);
     const browser=await prepareSession(req),personal=secret(),grantId=randomUUID(),publicId=randomUUID(),t=now();
     const movie=createInitialMovie({publicId,creatorGrantId:grantId,now:t});

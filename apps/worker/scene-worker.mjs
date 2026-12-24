@@ -83,7 +83,7 @@ export function createSceneWorker({collections:{movies,grants},storage,media=cre
       dir=await mkdtemp(join(tmpdir(),'ptm-normalize-'));
       const input=join(dir,'raw.clip');await storage.get(raw,input,{etag:m.slots[n-1].rawETag||undefined});
       if(lost)throw new Error('LEASE_LOST');
-      const out=await processor.normalizeScene(input,dir);
+      const out=await processor.normalizeScene(input,dir,n);
       if(lost)throw new Error('LEASE_LOST');
       await storage.put(normalizedKey,out.scene,'video/mp4');
       if(lost)throw new Error('LEASE_LOST');

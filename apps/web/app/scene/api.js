@@ -1,6 +1,11 @@
 // No arbitrary API destination. Local development and an explicitly paired
 // HTTPS app/api domain are the only accepted configurations.
+export function isPilot(location=window.location){
+  return process.env.NEXT_PUBLIC_PTM_PILOT==='true' &&
+    (location.origin==='https://pass-the-movie-api.onrender.com'||location.origin==='http://127.0.0.1:4000');
+}
 export function browserApiBase(location=window.location){
+  if(isPilot(location))return location.origin+'/v1';
   const host=location.hostname,local=['localhost','127.0.0.1'].includes(host);
   if(local){
     const origin=new URL(process.env.NEXT_PUBLIC_API_ORIGIN||('http://'+host+':4000'));
@@ -12,7 +17,7 @@ export function browserApiBase(location=window.location){
   return process.env.NEXT_PUBLIC_API_ORIGIN+'/v1';
 }
 export function betaBrowser(location=window.location){
-  return !['localhost','127.0.0.1'].includes(location.hostname);
+  return !isPilot(location)&&!['localhost','127.0.0.1'].includes(location.hostname);
 }
 export async function fetchPrivateMedia(path,{signal}={}){
   const first=await fetch(path,{credentials:'include',cache:'no-store',signal,referrerPolicy:'no-referrer'});
