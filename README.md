@@ -33,3 +33,13 @@ See `docs/phase-5-status.md`, `docs/phase-4-status.md`, `docs/phase-3-status.md`
 ## Local report review
 
 From `apps/api`, run `node --env-file-if-exists=../../.env reports-admin.mjs list`. For local synthetic reports only, use `close <report-id> --confirm` or `revoke <report-id> --confirm` in place of `list` after review. Revoke schedules whole-movie deletion; never use it as an automatic report response. This is not a production moderation interface.
+
+## Night Shift multiplayer
+
+Run the full app from apps/web, API and worker as above. The separate preview directory is the older same-device demo. Public upload and private beta media gates remain closed. Use synthetic clips locally.
+
+- The person who creates the invitation gets its expiry alert. The link expires 24 hours after issuance or at the movie deadline, whichever comes first. Opening the link does not reset the clock. Submit the entire clip in time. Processing can finish later. The issuer can send a replacement from the movie screen. The creator retains moderation access.
+- Every accepted player can opt in to a ready alert for this movie. The last device subscribed per participant receives it. The app needs no player email or account. Save the private recovery link separately. Calendars and push messages contain only a browser-session route. A calendar event cannot automatically cancel when a turn finishes.
+- Push is optional. Generate VAPID keys once outside source control with the local web-push CLI. Set PTM_VAPID_PUBLIC_KEY on API and worker. Set PTM_VAPID_PRIVATE_KEY and PTM_VAPID_SUBJECT (an operator HTTPS contact URL) on the worker only. Restart both. Do not put the private key in browser variables. The worker must be able to reach the supported browser push services. With keys omitted, leave push off and test the calendar fallback. Check the API and worker use the same key pair before testing.
+- On iOS 16.4 or later, copy the personal link, add the site to the Home Screen, launch it, restore the movie if needed and enable alerts inside the web app. On Android use a supported browser and grant notification permission. Check expiry, click-through, opt-out and final reveal with the screen locked on actual phones before release.
+- Run npm test, npm run test:media, npm run test --workspace @ptm/api, npm run build:web. With the disposable replica set and object store running, run the scene integration suite. Its delivery function records simulated notifications and never contacts real push endpoints.

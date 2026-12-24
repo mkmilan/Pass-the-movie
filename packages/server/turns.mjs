@@ -34,9 +34,6 @@ export function resetSlotPatch(movie) {
   if (keys.length) update.$addToSet = {cleanupPending:{$each:keys}};
   return update;
 }
-export function turnDeadline(movie, now) {
-  return new Date(Math.min(movie.expiresAt.getTime(), now.getTime()+R.turnLifetimeMs));
-}
 export function inviteDeadline(movie, now) {
   return new Date(Math.min(movie.expiresAt.getTime(), now.getTime()+R.inviteLifetimeMs));
 }

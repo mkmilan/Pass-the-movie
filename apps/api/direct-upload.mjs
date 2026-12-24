@@ -23,7 +23,7 @@ export function createDirectUploader({collections:c,client,storage,now=()=>new D
   const identity=(movie,grant)=>({_id:movie._id,status:'collecting',activeSlot:grant.slotNumber,
     [slotPath(grant.slotNumber)+'grantId']:grant.grantId,[slotPath(grant.slotNumber)+'generation']:grant.generation});
   async function sign(movie,n,slot,at){
-    const end=new Date(Math.min(movie.expiresAt.getTime(),slot.uploadStartedAt.getTime()+SIGN_MS));
+    const end=new Date(Math.min(movie.expiresAt.getTime(),slot.reservationUntil.getTime(),slot.uploadStartedAt.getTime()+SIGN_MS));
     if(end<=at)fail('UPLOAD_LINK_EXPIRED',409);
     return {status:'uploading',...(await storage.signWrite(slot.rawKey,{movieId:movie.publicId,slot:n,
       bytes:slot.directUpload.bytes,type:slot.directUpload.type,expiresAt:end,now:at}))};
@@ -70,7 +70,7 @@ export function createDirectUploader({collections:c,client,storage,now=()=>new D
     const t=now();
     if(t.getTime()>=s.uploadStartedAt.getTime()+COMPLETE_MS)fail('TURN_UNAVAILABLE',409);
     const job={jobId:randomUUID(),type:'normalize',slot:n,generation:grant.generation,status:'pending',attempt:0,nextRunAt:t,leaseId:null,leaseUntil:null,lastErrorCode:null};
-    const result=await c.movies.updateOne({...identity(movie,grant),revision:movie.revision,expiresAt:{$gt:t},
+    const result=await c.movies.updateOne({...identity(movie,grant),revision:movie.revision,expiresAt:{$gt:t},[p+'reservationUntil']:{$gt:t},
       [p+'status']:'uploading',[p+'uploadAttemptId']:s.uploadAttemptId,[p+'rawKey']:s.rawKey},
       {$set:{[p+'status']:'queued',[p+'rawETag']:object.etag,work:job},$inc:{revision:1}});
     if(result.modifiedCount!==1)fail('TURN_CONFLICT',409);

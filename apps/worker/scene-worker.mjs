@@ -41,13 +41,22 @@ export function createSceneWorker({collections:{movies,grants},storage,media=cre
       const p=slotPath(slot.number);
       await movies.updateOne({_id:m._id,revision:m.revision,status:'collecting',activeSlot:slot.number,'work.leaseId':m.work.leaseId,'work.leaseUntil':{$lte:t}},{$set:{[p+'status']:'retryable',[p+'rawKey']:null,[p+'rawETag']:null,[p+'errorCode']:'MEDIA_PROCESSING_RETRY',work:null},$addToSet:{cleanupPending:raw},$inc:{revision:1}});
     }
-    // An expired idle claim releases the turn; active uploads and queued work
-    // retain their bounded processing reservation. Slot generation fences stale grants.
-    const idle=await movies.find({status:'collecting',activeSlot:{$gte:2},expiresAt:{$gt:t},slots:{$elemMatch:{status:{$in:['claimed','retryable']},reservationUntil:{$lte:t}}}}).limit(10).toArray();
+    // Complete uploads queued before the deadline still get processed.
+    const idle=await movies.find({status:'collecting',activeSlot:{$gte:2},expiresAt:{$gt:t},
+      slots:{$elemMatch:{$or:[
+        {status:'open',inviteExpiresAt:{$lte:t}},
+        {status:{$in:['claimed','retryable','uploading']},reservationUntil:{$lte:t}}
+      ]}}}).limit(10).toArray();
     for(const m of idle){
       const slot=activeSlot(m);
-      if(!slot||!['claimed','retryable'].includes(slot.status)||!slot.reservationUntil||slot.reservationUntil>t)continue;
-      const p=slotPath(slot.number),r=await movies.updateOne({_id:m._id,revision:m.revision,status:'collecting',activeSlot:slot.number,[p+'generation']:slot.generation,[p+'status']:slot.status,[p+'reservationUntil']:{$lte:t}},resetSlotPatch(m));
+      const deadline=slot?.status==='open'?slot.inviteExpiresAt:slot?.reservationUntil;
+      if(!deadline||deadline>t||!['open','claimed','retryable','uploading'].includes(slot.status))continue;
+      const p=slotPath(slot.number),patch=resetSlotPatch(m);
+      const reset=patch.$set['slots.'+(slot.number-1)];
+      reset.expiredAt=deadline;
+      reset.inviteIssuerGrantId=slot.inviteIssuerGrantId;
+      const r=await movies.updateOne({_id:m._id,revision:m.revision,status:'collecting',
+        activeSlot:slot.number,[p+'generation']:slot.generation,[p+'status']:slot.status},patch);
       if(r.modifiedCount===1&&slot.grantId)await grants.updateOne({movieId:m._id,grantId:slot.grantId,generation:slot.generation},{$set:{status:'revoked'}});
     }
     await cleanOne();

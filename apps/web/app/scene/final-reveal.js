@@ -40,21 +40,20 @@ export default function FinalReveal({movie,apiOrigin}){
     catch{setError('Sharing unavailable. Use Download MP4 instead.');}
   }
   return <section className="flex flex-col gap-4">
-    <div className="rounded-xl bg-[#e6b84d] p-3 text-center font-black">FIVE SCENES. ONE MOVIE.</div>
-    <p>Everyone who contributed can now watch the same 15-second film.</p>
+    {!revealed&&<div className="glass text-center"><strong>5 scenes · 15 seconds</strong>
+      <p className="mt-2">All five of you can watch and share the finished film.</p></div>}
     {!revealed && Date.now() < Date.parse(expiresAt) && <>
       <p>Reveal your movie for free with the Pass the Movie watermark.</p>
       <WatermarkOption/>
       <button className="ptm-primary" onClick={() => setRevealedId(id)}>Reveal the movie</button>
     </>}
     {revealed&&loading&&<p role="status">Loading your movie…</p>}
-    {url&&<video src={url} controls playsInline preload="metadata" className="mx-auto aspect-[9/16] w-full max-w-[300px] rounded-2xl bg-[#24211e] object-contain"/>}
+    {url&&<video src={url} controls playsInline preload="metadata" className="result-film"/>}
     {error&&<p role="alert" className="text-sm">{error}</p>}
     {revealed&&!loading&&!url&&Date.now()<Date.parse(expiresAt)&&<button className="ptm-secondary" onClick={()=>setReload(n=>n+1)}>Retry movie loading</button>}
-    {url&&<WatermarkOption/>}
     {url&&<a className="ptm-primary" href={url} download={filename}>Download MP4</a>}
     {shareable&&<button className="ptm-secondary" onClick={share}>Share video</button>}
-    {url&&<p className="text-xs">Save the file to upload it manually to TikTok, Instagram or another app. No automatic posting.</p>}
-    <a className="ptm-secondary" href="/scene">Start a new movie</a>
+    {url&&<WatermarkOption/>}
+    <a className="ptm-secondary" href="/scene">Start a movie with 4 new friends</a>
   </section>;
 }

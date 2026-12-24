@@ -1,3 +1,5 @@
+import { deliverAlerts } from '../worker/alerts.mjs';
+import { createECDH, randomBytes } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -31,7 +33,7 @@ test('five-scene chain: invitation races, private references, assembly, reveal a
     storage=createStorage(config);await storage.ready();
     let now=new Date();const clock=()=>new Date(now);
     const worker=createSceneWorker({collections,storage,now:clock});
-    server=createApp({config,collections,client:mongoose.connection.getClient(),storage,now:clock}).listen(0,'127.0.0.1');
+    server=createApp({config:{...config,pushKey:'test-only'},collections,client:mongoose.connection.getClient(),storage,now:clock}).listen(0,'127.0.0.1');
     await once(server,'listening');const base='http://127.0.0.1:'+server.address().port+'/v1';
     const makeBrowser=()=>{
       let cookie='',csrf='',slot;
@@ -88,6 +90,22 @@ test('five-scene chain: invitation races, private references, assembly, reveal a
       return data;
     }
     await acceptScene(creator,1);
+    const deliveries=[];
+    const send=async(_,event)=>deliveries.push(event);
+    const subscribe=async b=>{
+      const keys={p256dh:createECDH('prime256v1').generateKeys('base64url'),auth:randomBytes(16).toString('base64url')};
+      const enable=endpoint=>b.call(path+'/alerts',{method:'POST',select:true,json:{subscription:{endpoint,keys}}});
+      assert.equal((await enable('https://example.org/private')).status,422);
+      assert.equal((await enable('https://web.push.apple.com/test-only-'+b.slot)).status,200);
+      const current=await state(b);
+      assert.equal(current.alertsEnabled,true);
+      assert.ok(!JSON.stringify(current).includes(keys.auth));
+    };
+    assert.equal((await anonymous.call(path+'/alerts')).status,401);
+    await subscribe(creator);
+    assert.equal((await creator.call(path+'/alerts',{method:'POST',select:true,json:{enabled:false}})).status,200);
+    assert.equal((await state(creator)).alertsEnabled,false);
+    await subscribe(creator);
     // Rotating an unclaimed token makes the old link invalid.
     const oldLink=await invite(creator),freshLink=await invite(creator);
     assert.notEqual(oldLink.inviteToken,freshLink.inviteToken);
@@ -119,11 +137,23 @@ test('five-scene chain: invitation races, private references, assembly, reveal a
     const expiredInvite=await invite(creator);
     now=new Date(now.getTime()+86400001);
     assert.equal((await claim(makeBrowser(),expiredInvite.inviteToken)).status,404);
-    const idleBrowser=makeBrowser();await idleBrowser.adopt(await claim(idleBrowser,(await invite(creator)).inviteToken));
+    await worker.runOne();
+    assert.equal((await state(creator)).inviteExpired,true);
+    await Promise.all([deliverAlerts(collections,send,clock),deliverAlerts(collections,send,clock)]);
+    assert.deepEqual(deliveries,[{kind:'missed',id:createdMovie.publicId,slot:1}]);
+    const idleBrowser=makeBrowser(), timed=await invite(creator);
+    now=new Date(now.getTime()+20*3600000);
+    const reserved=await idleBrowser.adopt(await claim(idleBrowser,timed.inviteToken));
+    assert.equal(reserved.turnExpiresAt,timed.expiresAt);
     now=new Date(now.getTime()+1800001);
+    assert.equal((await idleBrowser.call(path,{select:true})).status,200);
+    now=new Date(timed.expiresAt);
     assert.equal((await idleBrowser.call(path,{select:true})).status,410);
     assert.equal(await worker.runOne(),false);
     assert.equal((await state(creator)).canInvite,true);
+    await deliverAlerts(collections,send,clock);
+    assert.equal(deliveries.length,2);
+    assert.equal(deliveries[1].kind,'missed');
     const participants=[creator];
     for(let n=2;n<=5;n++){
       const prev=participants.at(-1),b=makeBrowser(),link=await invite(prev),claimed=await b.adopt(await claim(b,link.inviteToken));
@@ -138,6 +168,13 @@ test('five-scene chain: invitation races, private references, assembly, reveal a
         await makeBrowser().adopt(await makeBrowser().call(path+'/access',{method:'POST',json:{personalToken:rotated.personalToken}}));
       }
       await acceptScene(b,n);participants.push(b);
+      await subscribe(b);
+      if(n===2){
+        await invite(b);
+        now=new Date(+now+86400001);await worker.runOne();
+        await deliverAlerts(collections,send,clock);
+        assert.deepEqual(deliveries.slice(2),[{kind:'missed',id:createdMovie.publicId,slot:2}]);
+      }
     }
     persisted=await collections.movies.findOne({publicId:createdMovie.publicId});
     assert.equal(persisted.status,'assembling');assert.equal(persisted.work.type,'assemble');assert.equal(persisted.work.status,'pending');
@@ -169,6 +206,11 @@ test('five-scene chain: invitation races, private references, assembly, reveal a
     assert.equal(await worker.runOne(),false);
     const keys=(await admin.send(new ListObjectsV2Command({Bucket:bucket}))).Contents.map(x=>x.Key);
     assert.deepEqual(keys,[persisted.final.key]);
+    for(let i=0;i<2;i++){
+      now=new Date(+now+60000);
+      await deliverAlerts(collections,send,clock);
+    }
+    assert.deepEqual(deliveries.filter(e=>e.kind==='ready').map(e=>e.slot).sort(),[1,2,3,4,5]);
     let movieBytes;
     for(const b of participants){
       const data=await state(b);assert.equal(data.status,'ready');assert.equal(data.canViewFinal,true);

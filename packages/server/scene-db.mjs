@@ -7,6 +7,7 @@ export async function ensureSceneIndexes(c) {
     c.movies.createIndex({publicId:1},{unique:true}),
     c.movies.createIndex({status:1,expiresAt:1}),
     c.movies.createIndex({'work.status':1,'work.nextRunAt':1,'work.leaseUntil':1}),
+    c.grants.createIndex({'push.nextAt':1},{sparse:true}),
     c.grants.createIndex({grantId:1},{unique:true}),
     c.grants.createIndex({capabilityHash:1},{unique:true}),
     c.grants.createIndex({movieId:1,slotNumber:1,generation:1}),

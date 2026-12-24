@@ -19,7 +19,7 @@ function portrait(w,h){return w>0&&h>0&&Math.abs(w/h-W/H)<0.02;}
 function needsResize(w,h){return !portrait(w,h)||w>W||h>H;}
 function safeNative(w,h){return w>0&&h>0&&w<=1920&&h<=1920&&w*h<=2100000;}
 function crop(w,h){const r=W/H;return w/h>r?[(w-h*r)/2,0,h*r,h]:[0,(h-w/r)/2,w,w/r];}
-export default function CameraCapture({onTake,disabled=false,children}) {
+export default function CameraCapture({onTake,disabled=false,children,autoOpen=false,boundedCapture=false}) {
   const video=useRef(null),alive=useRef(true),camera=useRef(null),capture=useRef(null),recorder=useRef(null),timer=useRef(null),raf=useRef(null),epoch=useRef(0),url=useRef(null),framingSize=useRef(null);
   const orientationBlocked=useRef(false),androidTake=useRef(null);
   const [landscape,setLandscape]=useState(false);
@@ -59,6 +59,7 @@ export default function CameraCapture({onTake,disabled=false,children}) {
       syncOrientation();
     };
     syncOrientation();
+    const launch=autoOpen?setTimeout(()=>{if(!document.hidden)openCamera();},0):null;
     if(query.addEventListener)query.addEventListener('change',syncOrientation);
     else query.addListener?.(syncOrientation);
     screenOrientation?.addEventListener?.('change',rotate);
@@ -69,6 +70,7 @@ export default function CameraCapture({onTake,disabled=false,children}) {
     player?.addEventListener('resize',resize);
     document.addEventListener('visibilitychange',hide);window.addEventListener('orientationchange',rotate);window.addEventListener('pagehide',pageHide);
     return()=>{
+      clearTimeout(launch);
       if(query.removeEventListener)query.removeEventListener('change',syncOrientation);
       else query.removeListener?.(syncOrientation);
       screenOrientation?.removeEventListener?.('change',rotate);
@@ -116,7 +118,9 @@ export default function CameraCapture({onTake,disabled=false,children}) {
     const w=player.videoWidth,h=player.videoHeight;
     framingSize.current=[w,h];
     capture.current=source;
-    if(!needsResize(w,h)||typeof HTMLCanvasElement.prototype.captureStream!=='function')return;
+    // Some browsers display a resized track but encode the full sensor.
+    // Keep multiplayer uploads within the worker's decoded frame limit.
+    if((!boundedCapture&&!needsResize(w,h))||typeof HTMLCanvasElement.prototype.captureStream!=='function')return;
     const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
     const ctx=canvas.getContext('2d',{alpha:false}),rect=crop(w,h);
     const output=canvas.captureStream(30);

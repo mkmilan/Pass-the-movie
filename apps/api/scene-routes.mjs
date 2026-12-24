@@ -1,3 +1,4 @@
+import {subscriptionFor} from '../../packages/server/alerts.mjs';
 import express from 'express';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -65,6 +66,23 @@ export function createSceneRouter({config,collections,client,storage,now}) {
       res.status(202).json(await direct[phase](req,context));
     });
   }
+  router.get('/movies/:id/alerts',async(req,res)=>{
+    const {grant}=await access.authorize(req);
+    res.json({publicKey:config.pushKey||null,enabled:!!grant.push});
+  });
+  router.post('/movies/:id/alerts',json,async(req,res)=>{
+    const {grant,movie}=await access.authorize(req,{mutation:true});
+    limiter.check('alerts',grant.grantId,10,60000);
+    const disable=req.body?.enabled===false;
+    const sub=subscriptionFor(req.body?.subscription);
+    if(!disable&&(!config.pushKey||!sub||!['collecting','assembling'].includes(movie.status)||
+       movie.slots[grant.slotNumber-1].status!=='accepted'))throw new SceneError('ALERT_UNAVAILABLE',422);
+    const push={subscription:sub,nextAt:now?now():new Date(),sent:grant.push?.sent||null};
+    const result=await collections.grants.updateOne({_id:grant._id,status:'active'},
+      disable?{$unset:{push:''}}:{$set:{push}});
+    if(!result.matchedCount)throw new SceneError('NOT_FOUND',404);
+    res.json({enabled:!disable});
+  });
   router.post('/movies/:id/invite',json,async(req,res)=>res.status(201).json(await access.issueInvite(await access.authorize(req,{mutation:true}))));
   router.post('/movies/:id/claim',json,async(req,res)=>res.json(await access.claim(req,res)));
   router.post('/movies/:id/replace-turn',json,async(req,res)=>res.json(await access.replace(req,await access.authorize(req,{mutation:true}))));

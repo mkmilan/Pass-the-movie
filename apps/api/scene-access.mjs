@@ -3,7 +3,7 @@ import { createInitialMovie, isMovieAccessible } from '../../packages/shared/mov
 import { GAME_RULES as R } from '../../packages/shared/rules.mjs';
 import { reserveBudget } from '../../packages/server/budget.mjs';
 import { cookiePolicy, validBetaStartKey } from '../../packages/server/beta-security.mjs';
-import { activeSlot, grantMatches, turnAccessible, mayManageTurn, slotPath, resetSlotPatch, turnDeadline, inviteDeadline } from '../../packages/server/turns.mjs';
+import { activeSlot, grantMatches, turnAccessible, mayManageTurn, slotPath, resetSlotPatch, inviteDeadline } from '../../packages/server/turns.mjs';
 
 export class SceneError extends Error {
   constructor(code,status){super(code);this.code=code;this.status=status;}
@@ -31,6 +31,9 @@ export function movieDto(movie,token,grant) {
     slots:movie.slots.map(s=>({number:s.number,status:s.status})),
     mySlot:n,role:grant.role,myScene:own,...(n===1?{scene1:own}:{}),
     turnExpiresAt:slot.status==='accepted'?null:slot.reservationUntil?.toISOString()||null,
+    inviteDeadline:manage?(current.inviteExpiresAt||current.reservationUntil)?.toISOString()||null:null,
+    inviteExpired:manage&&!!current.expiredAt,
+    alertsEnabled:!!grant.push,
     canInvite:manage&&current.status==='open',canReplace:manage&&current.status!=='accepted',
     canReference:n>1&&movie.activeSlot===n&&slot.status!=='accepted',
     canAbandon:movie.status==='collecting'&&movie.activeSlot===n&&slot.status!=='accepted',
@@ -124,9 +127,9 @@ export function createSceneAccess({collections:c,client,config={},now=()=>new Da
     if(!isMovieAccessible(movie,t)||!mayManageTurn(movie,grant)||slot.status!=='open')fail('TURN_UNAVAILABLE',409);
     const token=secret(),until=inviteDeadline(movie,t),p=slotPath(slot.number);
     const r=await c.movies.updateOne({_id:movie._id,revision:movie.revision,status:'collecting',activeSlot:slot.number,expiresAt:{$gt:t},[p+'status']:'open',[p+'generation']:slot.generation},
-      {$set:{[p+'inviteHash']:digest('invite',token),[p+'inviteExpiresAt']:until,[p+'inviteIssuerGrantId']:grant.grantId},$inc:{revision:1}});
+      {$set:{[p+'expiredAt']:null,[p+'inviteHash']:digest('invite',token),[p+'inviteExpiresAt']:until,[p+'inviteIssuerGrantId']:grant.grantId},$inc:{revision:1}});
     if(r.modifiedCount!==1)fail('TURN_CONFLICT',409);
-    return {inviteToken:token,slot:slot.number,expiresAt:until.toISOString()};
+    return {inviteToken:token,slot:slot.number,issuedAt:t.toISOString(),expiresAt:until.toISOString()};
   }
   async function claim(req,res) {
     const invite=req.body?.inviteToken;
@@ -145,7 +148,7 @@ export function createSceneAccess({collections:c,client,config={},now=()=>new Da
         }
         const slot=activeSlot(movie);
         if(movie.status!=='collecting'||!slot||slot.number<2||slot.status!=='open'||slot.inviteHash!==hash||!(slot.inviteExpiresAt>t))fail('INVITE_INVALID',404);
-        const p=slotPath(slot.number),until=turnDeadline(movie,t);
+        const p=slotPath(slot.number),until=slot.inviteExpiresAt;
         const update={$set:{[p+'status']:'claimed',[p+'grantId']:grantId,[p+'reservationUntil']:until,[p+'claimedInviteHash']:hash,[p+'inviteHash']:null,[p+'inviteExpiresAt']:null},$inc:{revision:1}};
         const r=await c.movies.findOneAndUpdate({_id:movie._id,revision:movie.revision,status:'collecting',activeSlot:slot.number,expiresAt:{$gt:t},[p+'status']:'open',[p+'inviteHash']:hash,[p+'inviteExpiresAt']:{$gt:t}},update,{session,returnDocument:'after'});
         if(!r)fail('INVITE_INVALID',404);

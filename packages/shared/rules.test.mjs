@@ -18,7 +18,6 @@ test('upload and expiration limits', () => {
   assert.equal(rules.collectLifetimeMs, 604800000);
   assert.equal(rules.readyLifetimeMs, 604800000);
   assert.equal(rules.inviteLifetimeMs, 86400000);
-  assert.equal(rules.turnLifetimeMs, 1800000);
 });
 
 test('state names agree with the specification and cannot be mutated', () => {

@@ -71,7 +71,7 @@ export function createSceneUploader({collections:c,client,storage,now=()=>new Da
       const acceptedConsent=consentSnapshot(consent,now());
       await storage.put(rawKey,path,type);
       const job={jobId:randomUUID(),type:'normalize',slot:n,generation:grant.generation,status:'pending',attempt:0,nextRunAt:now(),leaseId:null,leaseUntil:null,lastErrorCode:null};
-      const queued=await c.movies.updateOne({_id:movie._id,revision:movie.revision+1,status:'collecting',activeSlot:n,expiresAt:{$gt:now()},[p+'generation']:grant.generation,[p+'uploadAttemptId']:attempt,[p+'status']:'uploading'},{$set:{[p+'status']:'queued',[p+'consent']:acceptedConsent,work:job},$inc:{revision:1}});
+      const queued=await c.movies.updateOne({_id:movie._id,revision:movie.revision+1,status:'collecting',activeSlot:n,expiresAt:{$gt:now()},[p+'reservationUntil']:{$gt:now()},[p+'generation']:grant.generation,[p+'uploadAttemptId']:attempt,[p+'status']:'uploading'},{$set:{[p+'status']:'queued',[p+'consent']:acceptedConsent,work:job},$inc:{revision:1}});
       if(queued.modifiedCount!==1)fail('TURN_CONFLICT',409);
       return {status:'queued',duplicate:false};
     }catch(e){

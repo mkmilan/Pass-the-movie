@@ -16,7 +16,7 @@ async function start() {
     await ensureSceneIndexes(collections);
     const storage = createStorage(deployment);
     await storage.ready();
-    scene = { config: deployment, collections, client: mongoose.connection.getClient(), storage };
+    scene = { config: {...deployment,pushKey:process.env.PTM_VAPID_PUBLIC_KEY}, collections, client: mongoose.connection.getClient(), storage };
   }
   const app = createApp(scene);
   const server = app.listen(config.port, config.host, () => console.log('API listening (public launch disabled)'));

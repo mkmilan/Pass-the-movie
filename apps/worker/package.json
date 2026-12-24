@@ -8,6 +8,7 @@
     "dev": "node --env-file-if-exists=../../.env run.mjs"
   },
   "dependencies": {
-    "mongoose": "^9.0.0"
+    "mongoose": "^9.0.0",
+    "web-push": "3.6.7"
   }
 }

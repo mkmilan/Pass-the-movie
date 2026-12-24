@@ -10,8 +10,7 @@ export const GAME_RULES = Object.freeze({
   "maxUploadBytes": 12582912,
   "collectLifetimeMs": 604800000,
   "readyLifetimeMs": 604800000,
-  "inviteLifetimeMs": 86400000,
-  "turnLifetimeMs": 1800000
+  "inviteLifetimeMs": 86400000
 });
 export const MOVIE_STATUS = Object.freeze(["collecting","assembling","ready","failed","deleting","deleted","expired"]);
 export const SLOT_STATUS = Object.freeze(["locked","open","claimed","uploading","queued","accepted","retryable"]);
