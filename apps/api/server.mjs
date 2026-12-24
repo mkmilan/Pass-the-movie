@@ -11,6 +11,13 @@ async function start() {
   const deployment = cloudConfig(process.env) || singleSceneConfig(process.env);
   await mongoose.connect(config.mongodbUri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 10 });
   let scene = null;
+  if (process.env.PTM_DATABASE_ONLY === 'true') {
+    if (deployment || mongoose.connection.db.databaseName !== 'pass_the_movie_beta') {
+      throw new Error('INVALID_DATABASE_ONLY_CONFIGURATION');
+    }
+    await ensureSceneIndexes(sceneCollections(mongoose.connection.db));
+    console.log('Database indexes ready. Movie routes disabled.');
+  }
   if (deployment) {
     const collections = sceneCollections(mongoose.connection.db);
     await ensureSceneIndexes(collections);
@@ -18,7 +25,10 @@ async function start() {
     await storage.ready();
     scene = { config: {...deployment,pushKey:process.env.PTM_VAPID_PUBLIC_KEY}, collections, client: mongoose.connection.getClient(), storage };
   }
-  const app = createApp(scene);
+  const app = createApp(scene, async () => {
+    if (mongoose.connection.readyState !== 1) return false;
+    return (await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 2000 })).ok === 1;
+  });
   const server = app.listen(config.port, config.host, () => console.log('API listening (public launch disabled)'));
   server.requestTimeout = 25000;
   server.headersTimeout = 10000;

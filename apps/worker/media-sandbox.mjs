@@ -19,7 +19,7 @@ export async function isolatedMediaCommand(bin,args){
   }
   const translated=args.map(arg=>typeof arg==='string'&&isAbsolute(arg)?join('/work',basename(arg)):arg);
   return {file:'/usr/bin/bwrap',args:[
-    '--unshare-all','--disable-userns','--die-with-parent','--new-session','--cap-drop','ALL',
+    '--unshare-all','--unshare-user','--disable-userns','--die-with-parent','--new-session','--cap-drop','ALL',
     '--ro-bind','/usr','/usr','--symlink','usr/bin','/bin','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
     '--dev','/dev','--proc','/proc','--tmpfs','/tmp','--dir','/etc',
     '--ro-bind-try','/etc/fonts','/etc/fonts','--ro-bind-try','/etc/ld.so.cache','/etc/ld.so.cache',

@@ -1,7 +1,7 @@
 import express from 'express';
 import { createSceneRouter } from './scene-routes.mjs';
 
-export function createApp(scene = null) {
+export function createApp(scene = null, databaseReady = null) {
   const app = express();
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
@@ -14,7 +14,16 @@ export function createApp(scene = null) {
     next();
   });
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
-  // Enabled only by the local-only single-scene configuration.
+  if (databaseReady) {
+    // Coalesce concurrent probes. Never echo driver or configuration errors.
+    let probe;
+    app.get('/readyz', async (_req, res) => {
+      probe ??= Promise.resolve().then(databaseReady).then(Boolean, () => false)
+        .finally(() => { probe = null; });
+      const ok = await probe;
+      res.status(ok ? 200 : 503).json({ ok });
+    });
+  }
   if (scene) app.use('/v1', createSceneRouter(scene));
   app.use((_req, res) => res.status(404).json({ code: 'NOT_FOUND' }));
   return app;

@@ -13,7 +13,7 @@ test('sandbox command limits executable, mounts, paths, network and environment'
     await writeFile(input,'fixture');
     const command=await isolatedMediaCommand('ffmpeg',['-i',input,output]);
     assert.equal(command.file,'/usr/bin/bwrap');
-    for(const arg of ['--unshare-all','--disable-userns','--die-with-parent','--clearenv','--cap-drop','ALL','--as=2147483648'])assert.ok(command.args.includes(arg));
+    for(const arg of ['--unshare-all','--unshare-user','--disable-userns','--die-with-parent','--clearenv','--cap-drop','ALL','--as=2147483648'])assert.ok(command.args.includes(arg));
     assert.deepEqual(command.args.slice(-4),['/usr/bin/ffmpeg','-i','/work/raw.mp4','/work/final.mp4']);
     await assert.rejects(isolatedMediaCommand('sh',[input]));
     await assert.rejects(isolatedMediaCommand('ffmpeg',['-i',input,'/etc/passwd']));
