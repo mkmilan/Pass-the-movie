@@ -13,7 +13,7 @@ export function servePilot(app){
     next();
   });
   app.get(/^\/(join|access)\/[a-f0-9-]{36}\/?$/,(_,res)=>res.sendFile(join(root,'scene.html')));
-  for(const page of ['scene','privacy','report'])app.get('/'+page,(_,res)=>res.sendFile(join(root,page+'.html')));
+  for(const page of ['scene','movies','privacy','report'])app.get('/'+page,(_,res)=>res.sendFile(join(root,page+'.html')));
   app.use(express.static(root,{extensions:['html'],redirect:false,index:'index.html',setHeaders(res,file){
     if(file.includes('/_next/static/'))res.setHeader('Cache-Control','public, max-age=31536000, immutable');
   }}));

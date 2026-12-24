@@ -6,7 +6,7 @@ export default function Alerts({movie,request,post}){
   const path='/movies/'+movie.publicId+'/alerts?slot='+movie.mySlot;
   const [settings,set]=useState(null),[note,say]=useState(''),[busy,wait]=useState(false);
   const [ios,showIOS]=useState(false),[url,save]=useState('');
-  const [time,at]=useState(null);
+  const [time,at]=useState(null),[fallback,useCalendar]=useState(false);
   useEffect(()=>{
     let active=true;
     const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -29,11 +29,8 @@ export default function Alerts({movie,request,post}){
         set({...settings,enabled:false});say('Alerts stopped for this movie.');
         return;
       }
-      if(!('Notification' in window&&'PushManager' in window&&'serviceWorker' in navigator)){
-        say('Push is unavailable here. Try the calendar reminder.');return;
-      }
       if(await Notification.requestPermission()!=='granted'){
-        say('Notifications are off. You can still add a calendar reminder.');return;
+        useCalendar(true);say('Notifications are off. You can use your calendar instead.');return;
       }
       await navigator.serviceWorker.register('/sw.js');
       const {pushManager}=await navigator.serviceWorker.ready;
@@ -42,19 +39,23 @@ export default function Alerts({movie,request,post}){
       const sub=await pushManager.getSubscription()||await pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
       await post(path,{subscription:sub.toJSON()});
       set({...settings,enabled:true});say('Alerts are on for this movie.');
-    }catch{say('Could not change alerts. Try again or use the calendar.');}
+    }catch{
+      if(settings.enabled)say('Could not turn off alerts. Try again.');
+      else{useCalendar(true);say('Couldn’t enable alerts. You can use your calendar instead.');}
+    }
     finally{wait(false);}
   }
-  return <section className="glass grid gap-3 text-sm">
-    <h2 className="font-bold text-lg">Stay in the loop</h2>
-    <p>Get an alert if your invitation expires or the movie is ready.</p>
-    {ios&&<p>On iPhone, copy your private link, then tap Share → Add to Home Screen. Open the icon, restore your link and enable alerts there.</p>}
-    {settings?.enabled||(!ios&&settings?.publicKey)?
-      <button className="ptm-secondary" disabled={busy} onClick={toggle}>{settings.enabled?'Turn off movie alerts':'Notify me'}</button>:
-      settings&&!settings.publicKey&&<p>Push alerts aren’t connected on this server.</p>}
-    {note&&<p role="status">{note}</p>}
-    {url&&<><a className="ptm-secondary" download="pass-the-movie.ics" href={url}>{movie.inviteDeadline?'Remind me at the deadline':'Remind me in 24 hours'}</a>
-      <small>Save the event for {time.toLocaleString()} in your calendar. It stays scheduled even if your friend finishes early.</small></>}
+  if(!settings)return null;
+  const push=settings.enabled||(!ios&&!fallback&&settings.publicKey&&
+    'Notification' in window&&Notification.permission!=='denied'&&'PushManager' in window&&'serviceWorker' in navigator);
+  if(!push&&!url)return null;
+  return <section className="grid gap-2 text-center text-sm">
+    {push?<button className="ptm-secondary" disabled={busy} onClick={toggle}>
+      {settings.enabled?'Turn off notifications':'Notify me'}
+    </button>:<a className="ptm-secondary" download="pass-the-movie.ics" href={url}
+      onClick={()=>say('Open the downloaded event and save it in your calendar.')}>Notify me</a>}
+    {note?<p role="status">{note}</p>:<small>{push?'Get an alert when the movie is ready or an invitation expires.':
+      'Downloads a calendar reminder for '+time.toLocaleString()+'.'}</small>}
   </section>;
 }
 
@@ -68,9 +69,9 @@ export function Restore(){
         location.replace(u.pathname+u.hash);return;
       }
     }catch{}
-    set('Paste the private access link you saved after recording.');
+    set('Paste your private recovery link.');
   }
-  return <details className="glass"><summary>Restore my movie</summary>
+  return <details className="glass"><summary>Use a recovery link</summary>
     <form onSubmit={open} className="grid gap-2 mt-3">
       <input type="password" autoComplete="off" name="link" required aria-label="Private link" placeholder="Paste your private link"/>
       <button className="ptm-secondary">Open my movie</button>

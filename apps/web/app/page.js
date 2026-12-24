@@ -9,6 +9,7 @@ export default function Home(){
       <p>Record three seconds.<br/>Pass the last frame to a friend.</p>
     </div>
     <StartLink><CameraIcon/>Start a movie</StartLink>
+    <a className="ptm-secondary" href="/movies">My movies</a>
     <How/>
     <footer><a href="/privacy">Privacy</a> · <a href="/report">Report a concern</a> · Test version</footer>
   </main>;

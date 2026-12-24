@@ -37,6 +37,7 @@ export function createSceneRouter({config,collections,client,storage,now,wake}) 
   });
   const json=express.json({limit:'4kb',strict:true});
   router.get('/session',async(req,res)=>res.json(await access.sessionInfo(req)));
+  router.get('/movies',async(req,res)=>res.json(await access.myMovies(req)));
   router.post('/movies',json,async(req,res)=>{
     if(config.newMoviesPaused)throw new SceneError('CREATION_PAUSED',503);
     limiter.check('creation',source(req),10,60000);

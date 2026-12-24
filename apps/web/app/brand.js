@@ -7,6 +7,6 @@ export function CameraIcon(){
 export function How(){
   return <details className="how">
     <summary>How to play</summary>
-    <p>Record three seconds in portrait. Keep your private link and send the invitation to one friend. Each player sees only the last frame and has up to 24 hours to continue. After five scenes, everyone can watch, save or share the film.</p>
+    <p>Record three seconds in portrait. Invite one friend. Return to My movies in this browser to check progress. Each player sees only the last frame and has up to 24 hours to continue. After five scenes, everyone can watch, save or share the film.</p>
   </details>;
 }

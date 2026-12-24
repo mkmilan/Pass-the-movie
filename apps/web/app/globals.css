@@ -69,3 +69,7 @@ footer,small{color:#c7c7e6;font-size:13px;line-height:1.5}
 .stage dialog button{background:#312661;color:white}
 .stage .badge{background:#292254;border:1px solid #6b60bc;color:#ece5ff}
 @media(max-height:700px){.stage{gap:10px;padding-top:14px}.still{height:32dvh}.still.reference{height:32dvh}.ptm-primary{min-height:50px}.center h1,.stage h1.hero{font-size:36px}.wordmark{font-size:26px}}
+
+.movie-spinner{display:block;width:36px;height:36px;margin:4px auto 12px;border:3px solid #b49aff44;border-top-color:#faf8ff;border-right-color:#ba9aff;border-radius:50%;filter:drop-shadow(0 0 6px #a17bff88);animation:movie-spin .85s linear infinite}
+@keyframes movie-spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.movie-spinner{animation:none}}

@@ -52,12 +52,16 @@ function Clock({deadline}){
   const min=Math.max(0,Math.ceil((Date.parse(deadline)-now)/60000));
   return <time dateTime={deadline} className="clock">◷ {min?Math.floor(min/60)+'h '+min%60+'m left':'Time up'}</time>;
 }
+function Spinner(){
+  return <span className="movie-spinner" aria-hidden="true"/>;
+}
 function Processing({scene,offline}){
   const [start]=useState(()=>Date.parse(scene.uploadedAt)||Date.now());
   const [now,tick]=useState(Date.now);
   useEffect(()=>{const t=setInterval(()=>tick(Date.now()),1000);return()=>clearInterval(t);},[]);
   const uploading=scene.status==='uploading';
   return <section className="glass text-center">
+    <Spinner/>
     <h2 role="status">{uploading?'Finishing upload…':scene.processing==='waiting'?'Waiting for the server…':'Processing your scene…'}</h2>
     <p role="timer" className="my-2 text-xl font-bold tabular-nums">{Math.max(0,Math.floor((now-start)/1000))}s</p>
     <p>{offline?'Reconnecting to check your scene…':uploading?'Keep this tab open until the upload finishes.':'Uploaded. This page updates automatically.'}</p>
@@ -184,27 +188,42 @@ export default function ScenePage(){
     });
   }
   async function copy(text){await navigator.clipboard.writeText(text);setNotice('Link copied.');}
-  async function shareInvite(){
-    if(Date.now()>=Date.parse(invite.expiresAt)){setInvite(null);setNotice('Link expired. Create another invitation.');return;}
-    const text=inviteMessage(invite);
+  async function shareInvite(item){
+    if(Date.now()>=Date.parse(item.expiresAt)){
+      setInvite(null);setNotice('This invitation expired. Invite another friend.');return;
+    }
+    const text=inviteMessage(item);
     if(navigator.share){
-      try{await navigator.share({title:'Pass the Movie',text,url:invite.url});return;}
-      catch(e){if(e.name==='AbortError')return;}
+      try{
+        await navigator.share({title:'Pass the Movie',text,url:item.url});
+        setInvite({...item,sent:true,manual:false});return;
+      }catch(e){if(e.name==='AbortError')return;}
     }
-    await copy(text+' '+invite.url);
+    try{
+      await navigator.clipboard.writeText(text+' '+item.url);
+      setInvite({...item,sent:true,manual:false});
+      setNotice('Invitation copied. Paste it in a message to one friend.');
+    }catch{
+      // Some browsers require a fresh tap after the network request.
+      setInvite({...item,manual:true});
+      setNotice('Tap again to share, or copy the invitation below.');
+    }
   }
-  function createInvite(){
-    if(movie.inviteDeadline&&Date.now()<Date.parse(movie.inviteDeadline)&&
-       !window.confirm('Create a replacement? The old link will stop working.'))return;
+  function inviteFriend(replaceLink=false){
+    if(replaceLink&&!window.confirm('Replace the invitation? The old link will stop working.'))return;
     action(async()=>{
-    const data=await post(scoped(path+'/invite',slot),{});
-    if(active.current){
+      if(!replaceLink&&invite&&Date.now()<Date.parse(invite.expiresAt))return shareInvite(invite);
+      const data=await request(scoped(path+'/invite',slot),{method:'POST',
+        headers:{'Content-Type':'application/json','X-CSRF-Token':movie.csrfToken},body:'{}'});
+      if(!active.current)return;
+      const item={url:linkFor(movie,'join',data.inviteToken),slot:data.slot,issuedAt:data.issuedAt,expiresAt:data.expiresAt};
       setMovie(m=>({...m,inviteDeadline:data.expiresAt,inviteExpired:false}));
-      setInvite({url:linkFor(movie,'join',data.inviteToken),slot:data.slot,issuedAt:data.issuedAt,expiresAt:data.expiresAt});
-    }
-  });}
+      setInvite(item);
+      await shareInvite(item);
+    });
+  }
   function replace(){if(window.confirm('Replace this unfinished turn? The previous link and any unfinished recording will be revoked.'))action(async()=>{
-    const data=await post(scoped(path+'/replace-turn',slot),{confirm:true});if(active.current){setMovie(data);setInvite(null);setNotice('Turn reopened. Create a new invitation.');}
+    const data=await post(scoped(path+'/replace-turn',slot),{confirm:true});if(active.current){setMovie(data);setInvite(null);setNotice('Turn reopened. Invite another friend.');}
   });}
   function abandon(){if(window.confirm('Abandon this unfinished scene? You will lose access to this turn.'))action(async()=>{
     await post(scoped(path+'/abandon',slot),{confirm:true});if(active.current){setInvalid(true);setBlob(null);setPersonal('');setInvite(null);setNotice('Turn abandoned.');}
@@ -264,23 +283,19 @@ export default function ScenePage(){
       {(join||!pilot||startKey)&&checks}
       {beta&&!join&&<label className="grid gap-2 text-sm">Private beta start key<input type="password" autoComplete="off" value={startKey} onChange={e=>setStartKey(e.target.value)} maxLength={43}/></label>}
       <button className="ptm-primary" disabled={!allConsent||busy||((beta||pilot)&&!join&&startKey.length!==43)} onClick={join?accept:start}>{join?'Accept turn':'Start a movie'}</button>
-      {!join&&<Restore/>}<How/>
+      {!join&&<a className="text-center underline" href="/movies">My movies</a>}<How/>
     </>:<>
       {movie.canViewFinal?<><h1>Your movie is ready!</h1><FinalReveal movie={movie} apiOrigin={apiBase()}/></>:accepted?<section className="grid gap-4">
-        <h1>{movie.inviteExpired?'Time’s up':movie.status==='assembling'?'Making your movie':movie.status==='failed'?'Assembly failed':'Scene saved!'}</h1>
+        {movie.status==='assembling'&&<Spinner/>}
+        <h1 role="status">{movie.inviteExpired?'Time’s up':movie.status==='assembling'?'Making your movie':movie.status==='failed'?'Assembly failed':'Scene saved!'}</h1>
         <p className="text-center">{movie.status==='assembling'?'All five scenes are in. We’re joining them now.':movie.status==='failed'?'Your scenes remain saved. No partial movie has been published.':
           movie.inviteExpired?'Your friend missed the deadline. Pass this scene to someone else.':
-          movie.canInvite&&!movie.inviteDeadline?'Choose one friend to continue. They’ll only see your last frame.':
+          movie.canInvite&&(!movie.inviteDeadline||(invite&&!invite.sent))?'Choose one friend to continue. They’ll only see your last frame.':
           movie.inviteDeadline?'Waiting for scene '+movie.activeSlot+'.':'Come back when all five scenes are in.'}</p>
-        {pilot&&personal&&<button className="ptm-secondary" onClick={()=>action(()=>copy(linkFor(movie,'access',personal)))}>Copy my private return link</button>}
-        {movie.canInvite&&!invite&&<button className="ptm-primary" disabled={busy} onClick={createInvite}>{movie.inviteExpired?'Invite another friend':movie.inviteDeadline?'Replace invitation link':'Create invitation'}</button>}
-        {invite&&movie.canInvite&&<div className="glass grid gap-3">
-          <p className="text-sm">{inviteMessage(invite)}</p>
-          <button className="ptm-primary" disabled={busy} onClick={()=>action(shareInvite)}>Send invitation</button>
-          <button className="ptm-secondary" disabled={busy} onClick={()=>action(()=>Date.now()<Date.parse(invite.expiresAt)?copy(inviteMessage(invite)+' '+invite.url):setNotice('This invitation expired. Create another link.'))}>Copy invitation</button>
-          <button className="underline text-sm" disabled={busy} onClick={createInvite}>Replace link</button>
-        </div>}
-        {movie.canReplace&&!movie.canInvite&&<button className="ptm-secondary" disabled={busy} onClick={replace}>Replace unfinished turn</button>}
+        {movie.canInvite&&(!movie.inviteDeadline||(invite&&!invite.sent))&&
+          <button className="ptm-primary" disabled={busy} onClick={()=>inviteFriend()}>{movie.inviteExpired?'Invite another friend':'Invite a friend'}</button>}
+        {movie.canInvite&&invite?.manual&&<textarea aria-label="Invitation to copy" readOnly rows={5}
+          className="glass text-sm" onFocus={e=>e.target.select()} value={inviteMessage(invite)+' '+invite.url}/>}
         {['collecting','assembling'].includes(movie.status)&&<Alerts movie={movie} request={request} post={post}/>}
       </section>:waiting?<Processing scene={movie.myScene} offline={pollOffline}/>:<>
         {slot>1?(reference?<button type="button" className={'still reference'+(fullFrame?' full':'')} aria-label={fullFrame?'Return to close-up':'Show the full last frame'} aria-pressed={fullFrame} onClick={()=>setFullFrame(v=>!v)}>
@@ -297,15 +312,24 @@ export default function ScenePage(){
           <button className="ptm-primary" disabled={!canRecord||busy} onClick={()=>{setInCamera(true);window.scrollTo(0,0);}}><CameraIcon/>Open camera</button>}
         <How/>
       </>}
-      <details className="rounded-xl border p-3 text-sm"><summary className="font-bold">Save my private access link</summary>
-        <p className="my-2">Only for you. Do not send this link as an invitation.</p>
-        {personal?<button className="ptm-secondary" disabled={busy} onClick={()=>action(()=>copy(linkFor(movie,'access',personal)))}>Copy private link</button>:
-          <button className="ptm-secondary" disabled={busy} onClick={()=>action(async()=>{const data=await post(scoped(path+'/access/rotate',slot),{});setPersonal(data.personalToken);setNotice('New private link created. Copy and keep it.');})}>Create new private link</button>}
-      </details>
-      <details className="grid gap-2"><summary>Movie settings</summary>
-        <p className="my-3 text-sm">Movie expires {new Date(movie.expiresAt).toLocaleString()}.</p>
+      {accepted&&<a href="/movies" className="text-center underline">My movies</a>}
+      <details className="text-sm"><summary>Settings</summary>
+        <div className="grid gap-3 mt-3">
+          {movie.canInvite&&movie.inviteDeadline&&<>
+            {invite?.sent&&<button className="ptm-secondary" disabled={busy} onClick={()=>inviteFriend()}>Share invitation again</button>}
+            <button className="ptm-secondary" disabled={busy} onClick={()=>inviteFriend(true)}>Replace invitation</button>
+          </>}
+          {movie.canReplace&&!movie.canInvite&&<button className="ptm-secondary" disabled={busy} onClick={replace}>Replace unfinished turn</button>}
+          <p>This browser remembers your movie. To open it elsewhere, use a private recovery link. Keep it for yourself.</p>
+          {personal?<button className="ptm-secondary" disabled={busy} onClick={()=>action(()=>copy(linkFor(movie,'access',personal)))}>Copy recovery link</button>:
+            <button className="ptm-secondary" disabled={busy} onClick={()=>{
+              if(!window.confirm('Create a new recovery link? Your previous recovery link will stop working.'))return;
+              action(async()=>{const data=await post(scoped(path+'/access/rotate',slot),{});setPersonal(data.personalToken);setNotice('Recovery link ready to copy in Settings.');});
+            }}>Create new recovery link</button>}
+          <p>Movie expires {new Date(movie.expiresAt).toLocaleString()}.</p>
         {movie.canDelete&&<button className="ptm-secondary danger" disabled={busy} onClick={deleteMovie}>Delete entire movie</button>}
         {movie.canAbandon&&movie.role!=='creator'&&<button className="ptm-secondary" disabled={busy} onClick={abandon}>Abandon unfinished turn</button>}
+        </div>
       </details>
     </>}
     <footer className="flex gap-4"><a href="/privacy">Privacy and rules</a><a href={movie?'/report?movie='+encodeURIComponent(movie.publicId):'/report'}>Report a concern</a></footer>

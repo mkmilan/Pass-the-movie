@@ -109,6 +109,34 @@ export function createSceneAccess({collections:c,client,config={},now=()=>new Da
     if(!turnAccessible(movie,grant,now()))fail('TURN_EXPIRED',410);
     return {movie,grant,token:browser.token};
   }
+  async function myMovies(req) {
+    const browser=await sessionFor(req);
+    if(!browser)return {movies:[]};
+    // Only active grants belonging to this browser. Never return credentials,
+    // storage keys, or the other participants' grant data.
+    const grants=await c.grants.find({grantId:{$in:browser.doc.grantIds},status:'active'},
+      {projection:{grantId:1,movieId:1,slotNumber:1,status:1,generation:1,role:1}}).toArray();
+    if(!grants.length)return {movies:[]};
+    const docs=await c.movies.find({_id:{$in:grants.map(g=>g.movieId)}},
+      {projection:{publicId:1,createdAt:1,status:1,expiresAt:1,creatorGrantId:1,activeSlot:1,
+        'slots.number':1,'slots.status':1,'slots.generation':1,'slots.grantId':1,
+        'slots.reservationUntil':1,'slots.inviteExpiresAt':1}}).sort({createdAt:-1}).toArray();
+    const movies=[],t=now();
+    for(const movie of docs){
+      if(!isMovieAccessible(movie,t))continue;
+      const available=grants.filter(g=>String(g.movieId)===String(movie._id)&&turnAccessible(movie,g,t));
+      // One row per movie, even if this browser has played multiple turns.
+      const grant=available.find(g=>g.slotNumber===movie.activeSlot)||
+        available.find(g=>g.slotNumber===movie.activeSlot-1)||available[0];
+      if(!grant)continue;
+      const current=activeSlot(movie);
+      movies.push({publicId:movie.publicId,createdAt:movie.createdAt,status:movie.status,mySlot:grant.slotNumber,
+        progress:movie.slots.filter(s=>s.status==='accepted').length,
+        myScene:movie.slots[grant.slotNumber-1].status,
+        needsInvite:mayManageTurn(movie,grant)&&current.status==='open'&&!current.inviteExpiresAt});
+    }
+    return {movies};
+  }
   async function recover(req,res) {
     const token=req.body?.personalToken;
     if(!tokenOk(token))fail('NOT_FOUND',404);
@@ -215,5 +243,5 @@ export function createSceneAccess({collections:c,client,config={},now=()=>new Da
   // Allows an existing browser to obtain a CSRF token before creating/recovering
   // another movie. Requires the exact configured origin in the router.
   async function sessionInfo(req){const browser=await sessionFor(req);return {csrfToken:browser?csrfFor(browser.token):null};}
-  return {create,authorize,recover,sessionInfo,issueInvite,claim,replace,rotateAccess,deleteMovie};
+  return {create,authorize,recover,sessionInfo,myMovies,issueInvite,claim,replace,rotateAccess,deleteMovie};
 }
